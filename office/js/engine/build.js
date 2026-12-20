@@ -445,10 +445,9 @@ export function buildOffice(scene, hour, opts = {}) {
             color: 0x2f8fb5,
             roughness: 0.06,
             metalness: 0.1,
-            transmission: 0.55,
-            thickness: 0.4,
+            // P4: bỏ transmission (vẽ lại cả cảnh mỗi khung); chỉ dùng trong suốt thường.
             transparent: true,
-            opacity: 0.85
+            opacity: 0.8
         })));
         water.rotation.x = -Math.PI / 2;
         water.position.set(x, WATER_Y, z);
@@ -1435,9 +1434,7 @@ export function buildOffice(scene, hour, opts = {}) {
         panel.position.set(p.x, p.y, p.z);
         group.add(panel);
         streaks.push(panel);
-        const l = new THREE.PointLight(0xfff6e6, 0.5, 22);
-        l.position.set(p.x, p.y - 0.4, p.z);
-        group.add(l);
+        // P4: bỏ đèn điểm dưới tấm đèn trần (đèn điểm tốn chi phí tô mọi điểm ảnh); ánh sáng chung lo phần này.
     }
     for (const p of ROOM_PLAQUES){
         const nx = Math.sin(p.face);
@@ -2295,10 +2292,7 @@ export function buildOffice(scene, hour, opts = {}) {
         shade.position.set(0.66, 1.12, -0.3);
         shade.rotation.x = 0.5;
         g.add(shade);
-        const lamp = new THREE.PointLight(0xffdcae, hour >= 18 || hour < 6 ? 0.5 : 0.12, 4.5);
-        lamp.position.set(0.66, 1.05, -0.3);
-        g.add(lamp);
-        lamps.push(lamp);
+        // P4: bỏ đèn điểm của đèn bàn (38 bàn); chao đèn vẫn phát sáng nhờ emissive.
         const chair = new THREE.Group();
         chair.position.set(DESK_CHAIR.x, 0, DESK_CHAIR.z);
         const seat = new THREE.Mesh(rbox(0.5, 0.08, 0.48, 0.03), stdMat(0x5f7382, {
@@ -3430,9 +3424,7 @@ export function buildOffice(scene, hour, opts = {}) {
         });
         head.position.set(lx, 5.24, lampZ + 1.05);
         streetGroup.add(head);
-        const lamp = new THREE.PointLight(0xfff0cf, hour >= 18 || hour < 6 ? 1.0 : 0.1, 18);
-        lamp.position.set(lx, 5.05, lampZ + 1.05);
-        streetGroup.add(lamp);
+        // P4: bỏ đèn điểm của đèn đường.
     }
     const ROW_SPEED = [
         1.55,
@@ -3716,8 +3708,42 @@ export function buildOffice(scene, hour, opts = {}) {
         healthLight.color.setHex(c);
         healthLight.intensity = level === 'bad' ? 2.4 : level === 'warn' ? 1.2 : 0.35;
     }
+    // P4: vật thể có chuyển động, đổi hiển thị hoặc đổi vật liệu lúc chạy: batchStatic (batch.js) không gộp chúng.
+    const dynamic = [
+        ...monitors,
+        healthGroup,
+        boardSurface,
+        tvScreen,
+        bbqFire,
+        ...bbqSmoke,
+        ...rackBarParts,
+        ...streaks,
+        ...foliage.map((f)=>f.group),
+        ...walkers.map((w)=>w.obj),
+        ...vehicles.map((v)=>v.obj)
+    ].filter(Boolean);
+    // P4: nhóm di chuyển nguyên khối (cây đung đưa, xe) gộp được bên trong; người đi bộ giữ tay chân riêng.
+    const rigid = [
+        ...foliage.map((f)=>({
+                root: f.group,
+                keep: []
+            })),
+        ...vehicles.map((v)=>({
+                root: v.obj,
+                keep: []
+            })),
+        ...walkers.map((w)=>({
+                root: w.obj,
+                keep: [
+                    ...w.legs,
+                    ...w.obj.userData.arms
+                ]
+            }))
+    ];
     return {
         group,
+        dynamic,
+        rigid,
         monitors,
         lamps,
         healthBulb: bulb,

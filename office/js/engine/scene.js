@@ -10,6 +10,7 @@ import { animate } from './anim.js';
 import { blocked, onStairArea, planRoute, stairCentre, BODY_R } from './nav.js';
 import { CONFERENCE_CHAIRS, DOOR, DESKS, deskByIndex, deskSeatWorld, MEETING_ROOMS, MEETING_ROOM_IDS, meetingRoomFor, visitorSpot, IDLE_SPOTS as OFFICE_IDLE_SPOTS, LEVEL_H, stairHeightAt, insideCeoRoom, mayEnterCeoRoom, wrapAngle, POOL } from './layout.js';
 import { dutyOf, a2aTarget } from './duty.js';
+import { batchStatic, instanceMonitors } from './batch.js';
 const SHADOW_MIN = 0.6;
 function selectiveShadow(root, light) {
     const bb = new THREE.Box3();
@@ -125,6 +126,9 @@ export function createScene(canvas, labelHost, events = {}) {
     renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // P4: bóng không vẽ lại mỗi khung; frame() bật needsUpdate mỗi SHADOW_EVERY khung (nhân vật vẫn có bóng đi theo).
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.1;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -150,6 +154,15 @@ export function createScene(canvas, labelHost, events = {}) {
     office.sun.shadow.radius = 4;
     selectiveShadow(office.group, office.sun);
     selectiveShadow(office.streetGroup, office.sun);
+    // P4: gộp mesh tĩnh theo vật liệu (4.600 → vài trăm lệnh vẽ). Vật thể động trong office.dynamic giữ nguyên.
+    const batchInfo = [
+        batchStatic(office.group, office.dynamic),
+        batchStatic(office.streetGroup, office.dynamic)
+    ];
+    for (const r of office.rigid)batchStatic(r.root, r.keep);
+    // P4: 38 màn hình thành một InstancedMesh; độ sáng từng màn hình qua monitorBank.set().
+    const monitorBank = instanceMonitors(office.group, office.monitors);
+    office.monitors.length = 0;
     const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 400);
     camera.position.set(14, 34, 40);
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -189,6 +202,9 @@ export function createScene(canvas, labelHost, events = {}) {
         av.group.userData.agentName = row.name;
         av.group.userData.avatarId = row.avatarId;
         av.group.userData.kind = row.kind;
+        // P4: cẳng tay + bàn tay, đầu + tóc gắn cứng với nhau: gộp để bớt 3 lệnh vẽ mỗi nhân vật (cả lượt bóng).
+        for (const arm of av.arms)batchStatic(arm.elbow);
+        batchStatic(av.head);
         scene.add(av.group);
         const bubbleEl = document.createElement('div');
         bubbleEl.className = 'vp-bubble';
@@ -547,7 +563,12 @@ export function createScene(canvas, labelHost, events = {}) {
         lastDt: 0,
         fps: 0,
         fpsAt: performance.now(),
-        fpsFrames: 0
+        fpsFrames: 0,
+        // P4: số đo để so sánh (renderer.info của khung vừa vẽ, gồm cả lượt vẽ bóng).
+        calls: 0,
+        triangles: 0,
+        renderMs: 0,
+        batch: batchInfo
     };
     let quality = 2;
     let lastQualityDrop = 0;
@@ -723,11 +744,13 @@ export function createScene(canvas, labelHost, events = {}) {
             };
             animate(anim, t, dt);
             a.ease = anim.ease;
-            if (a.data.deskIndex != null && office.monitors[a.data.deskIndex]) {
-                const mat = office.monitors[a.data.deskIndex].material;
+            if (a.data.deskIndex != null && monitorBank?.has(a.data.deskIndex)) {
                 const st = a.data.status;
                 const target = st === 'working' ? 1.9 : st === 'review' ? 1.35 : 0.55;
-                mat.emissiveIntensity += (target - mat.emissiveIntensity) * Math.min(1, dt * 4);
+                const cur = monitorBank.get(a.data.deskIndex);
+                const next = cur + (target - cur) * Math.min(1, dt * 4);
+                // Bỏ qua thay đổi rất nhỏ để không tải lại thuộc tính mỗi khung khi đã sáng đúng mức.
+                if (Math.abs(next - cur) > 0.002) monitorBank.set(a.data.deskIndex, next);
             }
             a.avatar.badge.rotation.z = t * 0.8 + a.phase;
             a.avatar.badge.position.y = 1.85 + Math.sin(t * 1.6 + a.phase) * 0.03;
@@ -745,10 +768,18 @@ export function createScene(canvas, labelHost, events = {}) {
         office.setRackBarVisible(!avatars.some((a)=>a.activity === 'benchpress' && a.walking < 0.5));
         office.setTvRacing(avatars.some((a)=>a.activity === 'racing' && a.walking < 0.5));
         controls.update();
-        if (!skipRender) {
-            renderer.render(scene, camera);
-            labelRenderer.render(scene, camera);
-        }
+        if (!skipRender) renderOnce();
+    }
+    const SHADOW_EVERY = 3;
+    let shadowTick = 0;
+    function renderOnce() {
+        if (shadowTick++ % SHADOW_EVERY === 0) renderer.shadowMap.needsUpdate = true;
+        const t0 = performance.now();
+        renderer.render(scene, camera);
+        stats.calls = renderer.info.render.calls;
+        stats.triangles = renderer.info.render.triangles;
+        labelRenderer.render(scene, camera);
+        stats.renderMs = performance.now() - t0;
     }
     const ray = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
@@ -766,6 +797,10 @@ export function createScene(canvas, labelHost, events = {}) {
             }
             if (h.object.name === 'office-name-face' || h.object.name === 'office-name-plate') {
                 events.onNameClick?.();
+                return;
+            }
+            if (ud?.kind === 'monitor-bank' && h.instanceId != null) {
+                events.onMonitorClick?.(monitorBank.deskAt(h.instanceId));
                 return;
             }
             if (ud?.kind === 'monitor' && typeof ud.deskIndex === 'number') {
@@ -906,6 +941,7 @@ export function createScene(canvas, labelHost, events = {}) {
         stats,
         controls,
         office,
+        monitorBank,
         agents: avatars,
         byName,
         syncAvatars,
@@ -927,6 +963,10 @@ export function createScene(canvas, labelHost, events = {}) {
         resize,
         dispose,
         avatarSnapshot,
+        renderForTest () {
+            renderOnce();
+            return stats.calls;
+        },
         stepForTest (dtSeconds = 1 / 60, steps = 1) {
             skipRender = true;
             try {

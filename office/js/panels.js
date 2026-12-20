@@ -280,14 +280,16 @@ export function createPanels({ api, getState, scene, isMock }) {
     const box = clear(R.quota);
     box.append(h('h3', { text: 'Hạn mức Claude' }));
     if (!u.known) return box.append(h('div', { class: 'muted', text: 'Orchestrator chưa báo số liệu (chưa có lượt chạy nào).' }));
-    box.append(
+    // Mảng con (danh sách dòng) phải trải ra; bỏ phần tử rỗng để không in "null"/"false" (lỗi L6: [object HTMLDivElement]).
+    const rows = [
       h('div', { class: 'meter' }, h('i', { class: u.level, style: `width:${Math.round(u.ratio * 100)}%` })),
       h('div', { class: 'qrow' }, h('span', { text: 'Lượt hôm nay' }), h('b', { text: u.runs })),
       h('div', { class: 'qrow' }, h('span', { text: 'Giới hạn Claude' }), h('b', { text: u.rateText })),
       u.resetText && h('div', { class: 'qrow' }, h('span', { text: 'Mở lại lúc' }), h('b', { text: u.resetText })),
       h('div', { class: 'qrow' }, h('span', { text: 'Đang chạy / đang chờ' }), h('b', { text: `${u.running} / ${u.queued}` })),
       h('h4', { text: 'Token hôm nay' }), ...u.tokens.map(([k, v]) => h('div', { class: 'qrow' }, h('span', { text: k }), h('b', { text: v }))),
-      h('h4', { text: 'Lượt chạy theo agent' }), u.byAgent.length ? u.byAgent.map(([k, v]) => h('div', { class: 'qrow' }, h('span', { text: k }), h('b', { text: String(v) }))) : h('div', { class: 'muted', text: 'Chưa có.' }));
+      h('h4', { text: 'Lượt chạy theo agent' }), ...(u.byAgent.length ? u.byAgent.map(([k, v]) => h('div', { class: 'qrow' }, h('span', { text: k }), h('b', { text: String(v) }))) : [h('div', { class: 'muted', text: 'Chưa có.' })])];
+    box.append(...rows.flat().filter(Boolean));
   }
 
   // --- nối với main.js ---
