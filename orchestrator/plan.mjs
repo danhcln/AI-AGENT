@@ -39,7 +39,8 @@ export function waitsForApproval(text) {
 }
 
 // Trả về { plan, order } hoặc { errors: [...] }. order: các key theo thứ tự tô-pô (phụ thuộc đứng trước).
-export function validatePlan(text, departmentIds, { maxTasks = 8 } = {}) {
+// readOnly: id các phòng chỉ đọc (QA): không giao việc được vì không ghi được sản phẩm (L3).
+export function validatePlan(text, departmentIds, { maxTasks = 8, readOnly = [] } = {}) {
   const { value, error } = extractJson(text);
   if (error) return { errors: [error] };
   const errors = check('plan', value);
@@ -50,7 +51,9 @@ export function validatePlan(text, departmentIds, { maxTasks = 8 } = {}) {
   for (const t of value.tasks) {
     if (keys.has(t.key)) errors.push(`key "${t.key}" bị trùng`);
     keys.add(t.key);
-    if (!deps.has(t.department)) errors.push(`Việc "${t.key}": không có phòng ban "${t.department}"`);
+    if (readOnly.includes(t.department)) {
+      errors.push(`Việc "${t.key}": phòng "${t.department}" chỉ đọc, không ghi được sản phẩm; giao cho phòng khác (hệ thống tự cho QA chấm từng việc)`);
+    } else if (!deps.has(t.department)) errors.push(`Việc "${t.key}": không có phòng ban "${t.department}"`);
     if (waitsForApproval(t.brief) || waitsForApproval(t.done_when)) {
       errors.push(`Việc "${t.key}": không được thêm điều kiện chờ Chủ tịch duyệt/xác nhận vào brief hay done_when; giao thẳng hành động, hệ thống tự hỏi Chủ tịch`);
     }
@@ -94,4 +97,11 @@ export function parseQa(text) {
   if (value.verdict !== 'pass' && value.verdict !== 'fail') return { error: 'verdict phải là "pass" hoặc "fail"' };
   const notes = typeof value.notes === 'string' ? value.notes : (value.notes == null ? '' : JSON.stringify(value.notes));
   return { verdict: value.verdict, notes: notes.slice(0, 4000) };
+}
+
+// L3: agent báo không thể hoàn thành chỉ khi câu trả lời BẮT ĐẦU bằng mã (bỏ qua ký tự markdown đầu dòng).
+// Nhắc tới mã ở giữa câu ("tôi không dùng mã KHONG_THE_HOAN_THANH") không tính.
+export const CANNOT_FINISH = 'KHONG_THE_HOAN_THANH';
+export function cannotFinish(text) {
+  return String(text ?? '').trimStart().replace(/^[*`_#>\s-]+/, '').startsWith(CANNOT_FINISH);
 }

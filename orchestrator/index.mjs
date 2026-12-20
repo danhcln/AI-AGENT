@@ -5,8 +5,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { buildArgs, childEnv, cmdlineLength, killTree, MAX_CMDLINE, resolveCommand, runClaude } from './runner.mjs';
-import { parseQa, validatePlan } from './plan.mjs';
-import { CANNOT_FINISH, ceoFixPrompt, ceoPrompt, qaPrompt, resumePrompt, workerPrompt } from './prompts.mjs';
+import { cannotFinish, parseQa, validatePlan } from './plan.mjs';
+import { prepareWorkspace } from './workspace.mjs';
+import { ceoFixPrompt, ceoPrompt, qaPrompt, resumePrompt, workerPrompt } from './prompts.mjs';
 
 export { isRateLimit, parseResetAt, detectRateLimit } from './rate-limit.mjs';
 
@@ -43,6 +44,10 @@ export function defaultConfig() {
     maxTasksPerGoal: 5,
     maxRunsPerDay: 40,
     dataDir: null, // mặc định <root>/data
+    // L3: remote `origin` của kho git riêng mỗi mục tiêu. null: kho bare cục bộ <dataDir>/remotes/<goal_id>.git
+    // (không gì rời khỏi máy). Chuỗi (được dùng {goal_id}) hoặc hàm (goalId) => URL khi Chủ tịch muốn kho thật.
+    goalRemote: null,
+    gitIdentity: { name: 'AI Solutions', email: 'agents@ai-solutions.local' },
     requireHooks: true, // lượt chạy không có sự kiện hook nào của session đó thì coi là thất bại
     minuteMs: 60_000, // độ dài một "phút" của max_minutes; kiểm thử đặt nhỏ
     platform: process.platform,
@@ -83,6 +88,20 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
   const handledApprovals = new Set();
   const reResume = new Set(); // task cần chạy tiếp lần nữa vì còn phê duyệt `approved` chưa được dùng
   const reResumeCount = new Map();
+  const reResumedIds = new Set(); // phê duyệt đã được nêu trong một lần chạy thêm
+  const expiredApprovals = new Set(); // phê duyệt thừa khi việc kết thúc (khi store chưa có expireApproval)
+
+  // L3: việc kết thúc mà còn phê duyệt `approved` chưa dùng thì cho hết hiệu lực, để không bắt làm lại về sau.
+  function expireLeftovers(t) {
+    for (const a of approvalsOf(t)) {
+      if (a.status !== 'approved' && a.status !== 'pending') continue;
+      if (typeof store.expireApproval === 'function') {
+        try { store.expireApproval(a.id); } catch (e) { warn(`Không cho hết hiệu lực được ${a.id}:`, e.message); }
+      }
+      expiredApprovals.add(a.id);
+      log(`${t.id}: ${a.id} (${a.status}) hết hiệu lực khi việc kết thúc`);
+    }
+  }
   const hookSessions = new Set(); // session_id đã có sự kiện hook (status, source 'hook')
   const hooksRan = (...ids) => !cfg.requireHooks || ids.some((id) => id && hookSessions.has(id));
   const qaRetries = new Map();
@@ -146,6 +165,16 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
     mkdirSync(p, { recursive: true });
     return p;
   };
+  const warnedGit = new Set();
+  function prepare(goalId) {
+    const r = prepareWorkspace({
+      root, dir: workspace(goalId), goalId, dataDir, goalRemote: cfg.goalRemote, gitIdentity: cfg.gitIdentity,
+    });
+    if (r.error && !warnedGit.has(goalId)) { warnedGit.add(goalId); warn(`Không chuẩn bị được kho git cho ${goalId}: ${r.error}`); }
+    return r;
+  }
+  // Phòng được giao việc: bỏ phòng chỉ đọc (QA) vì không ghi được sản phẩm (L3).
+  const assignable = () => departments().filter((x) => !x.read_only);
   const resultFile = (task) => join(workspace(task.goal_id), '.orchestrator', `${task.id}.md`);
   const readResult = (task) => {
     try { return readFileSync(resultFile(task), 'utf8'); } catch { return ''; }
@@ -176,9 +205,10 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
     return `Không có kết quả từ claude${tail ? `: ${tail}` : ''}`;
   }
 
-  function startRun({ key, kind, dept, prompt, sessionId, resume, cwd, taskId, onDone }) {
+  function startRun({ key, kind, dept, prompt, sessionId, resume, cwd, taskId, goalId, onDone }) {
     let run;
     try {
+      if (goalId) prepare(goalId); // kho git riêng + .claude/agents, skills: mỗi lượt chạy
       command ??= resolveCommand(cfg.claudeBin, cfg.platform);
       const base = { prompt, dept, sessionId, resume, settingsFile: join(root, '.claude', 'settings.json'), root };
       let promptVia = cfg.promptVia === 'arg' ? 'arg' : 'stdin';
@@ -232,8 +262,8 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
     store.registerSession(sessionId, { agent_id: d.agent, department: d.id, task_id: null });
     emit({ agent_id: d.agent, department: d.id, status: 'working', session_id: sessionId, detail: `Lập kế hoạch ${goal.id}` });
     startRun({
-      key: `goal:${goal.id}`, kind: 'plan', dept: d, prompt: ceoPrompt(goal, departments(), { maxTasks: cfg.maxTasksPerGoal }),
-      sessionId, cwd: workspace(goal.id), taskId: `plan:${goal.id}`, // F-05: guard biết đây là lượt của công ty
+      key: `goal:${goal.id}`, kind: 'plan', dept: d, prompt: ceoPrompt(goal, assignable(), { maxTasks: cfg.maxTasksPerGoal }),
+      sessionId, cwd: workspace(goal.id), goalId: goal.id, taskId: `plan:${goal.id}`, // F-05: guard biết đây là lượt của công ty
       onDone: (res) => onPlanDone(goal.id, d, res, sessionId, 0),
     });
   }
@@ -253,7 +283,9 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
     if (!res.timedOut && !hooksRan(sessionId, res.sessionId)) { failGoal(goalId, `CEO: ${HOOK_MISSING}`); return; }
     if (!guardRan(res, sessionId, res.sessionId)) { failGoal(goalId, `CEO: ${GUARD_MISSING}`); return; }
     if (!res.ok) { failGoal(goalId, `CEO lỗi: ${describe(res, d)}`); return; }
-    const v = validatePlan(res.resultText, departments().map((x) => x.id), { maxTasks: cfg.maxTasksPerGoal });
+    const v = validatePlan(res.resultText, assignable().map((x) => x.id), {
+      maxTasks: cfg.maxTasksPerGoal, readOnly: departments().filter((x) => x.read_only).map((x) => x.id),
+    });
     if (v.errors) {
       if (round >= 1) { failGoal(goalId, `Kế hoạch vẫn sai sau khi nhắc sửa: ${v.errors.join('; ')}`); return; }
       if (!protectedOk()) return; // goal giữ `planning`, chạy lại sau khi Chủ tịch kiểm tra và khởi động lại
@@ -261,7 +293,7 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
       emit({ agent_id: d.agent, department: d.id, status: 'working', session_id: sid, detail: `Sửa kế hoạch ${goalId}` });
       startRun({
         key: `goal:${goalId}`, kind: 'plan', dept: d, prompt: ceoFixPrompt(v.errors), resume: sid,
-        cwd: workspace(goalId), taskId: `plan:${goalId}`, onDone: (r2) => onPlanDone(goalId, d, r2, sid, 1),
+        cwd: workspace(goalId), goalId, taskId: `plan:${goalId}`, onDone: (r2) => onPlanDone(goalId, d, r2, sid, 1),
       });
       return;
     }
@@ -317,7 +349,7 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
       resume ? undefined : { kind: 'handoff', from: ceo.agent_id, to: t.agent });
     const startedAt = Date.now() - 1000;
     startRun({
-      key: `task:${t.id}`, kind: 'worker', dept: d, prompt, sessionId, resume, cwd, taskId: t.id,
+      key: `task:${t.id}`, kind: 'worker', dept: d, prompt, sessionId, resume, cwd, taskId: t.id, goalId: t.goal_id,
       onDone: (res) => onWorkerDone(t.id, d, res, { startedAt, resume, resumeApprovals, cwd, sid }),
     });
   }
@@ -352,27 +384,31 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
     }
     if (!guardRan(res, sid, res.sessionId)) { failTask(t, GUARD_MISSING, { deliverables }); return; }
     if (!res.ok) { failTask(t, describe(res, d), { deliverables }); return; }
-    if (resumeApprovals?.some((a) => a.status === 'rejected') && String(res.resultText).includes(CANNOT_FINISH)) {
+    if (resumeApprovals?.some((a) => a.status === 'rejected') && cannotFinish(res.resultText)) {
       failTask(t, `Không thể hoàn thành khi hành động bị từ chối: ${cut(res.resultText, 500)}`, { deliverables });
       return;
     }
     // L2: còn phê duyệt đã duyệt mà chưa dùng (agent chưa làm lại hành động) thì chạy tiếp lần nữa trước khi QA.
-    const unused = approvalsOf(t).filter((a) => a.status === 'approved');
+    // Mỗi phê duyệt chỉ được nêu lại một lần; vẫn chưa dùng thì coi là đã bị thay thế (agent làm bằng lệnh khác).
+    const unused = approvalsOf(t).filter((a) => a.status === 'approved' && !reResumedIds.has(a.id));
     const n = reResumeCount.get(id) ?? 0;
     if (unused.length && t.session_id && n < cfg.maxReResumes) {
       reResumeCount.set(id, n + 1);
       reResume.add(id);
+      for (const a of unused) reResumedIds.add(a.id);
       t = store.updateTask(id, { status: 'waiting_approval', deliverables });
       log(`${id}: còn ${unused.map((a) => a.id).join(', ')} đã duyệt mà chưa dùng, chạy tiếp lần nữa`);
       emitTask(t, 'working', `Còn hành động đã duyệt chưa làm: ${unused.map((a) => a.id).join(', ')}`);
       return;
     }
     reResumeCount.delete(id);
+    expireLeftovers(t);
     t = store.updateTask(id, { status: 'qa_review', deliverables, error: null });
     emitTask(t, 'qa_review', `Xong ${t.id}, chờ QA`);
   }
 
   function failTask(t, msg, extra = {}) {
+    expireLeftovers(t);
     const n = store.updateTask(t.id, { ...extra, status: 'failed', error: cut(msg, 2000) });
     emitTask(n, 'error', `${n.id} thất bại: ${msg}`);
   }
@@ -400,7 +436,7 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
     emit({ agent_id: qd.agent, department: qd.id, status: 'working', task_id: task.id, session_id: sessionId,
       detail: `Chấm ${task.id}: ${task.title}`, link: { kind: 'report', from: task.agent, to: qd.agent } });
     startRun({
-      key: `task:${task.id}`, kind: 'qa', dept: qdRun, sessionId, cwd, taskId: task.id,
+      key: `task:${task.id}`, kind: 'qa', dept: qdRun, sessionId, cwd, taskId: task.id, goalId: task.goal_id,
       prompt: qaPrompt({ task, dept: wd, files: listFiles(cwd), cwd }),
       onDone: (res) => onQaDone(task.id, qd, res, sessionId),
     });
@@ -464,11 +500,11 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
   // 'wait' | Approval[] (mọi quyết định cần nêu khi chạy tiếp) | 'qa' | null (không còn gì để chờ)
   function pickDecision(t) {
     const list = approvalsOf(t);
-    if (list.some((a) => a.status === 'pending')) return 'wait';
+    if (list.some((a) => a.status === 'pending' && !expiredApprovals.has(a.id))) return 'wait';
     // Nêu TẤT CẢ: mọi phê duyệt đã duyệt mà chưa dùng (kể cả đã nêu lần trước nhưng agent chưa làm),
     // và mọi từ chối chưa báo cho agent.
     const again = reResume.has(t.id);
-    const decided = list.filter((a) => (a.status === 'approved' && (again || !handledApprovals.has(a.id)))
+    const decided = list.filter((a) => !expiredApprovals.has(a.id)).filter((a) => (a.status === 'approved' && (again || !handledApprovals.has(a.id)))
       || (a.status === 'rejected' && !handledApprovals.has(a.id)));
     reResume.delete(t.id);
     if (decided.length) return decided;

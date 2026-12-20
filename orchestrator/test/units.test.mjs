@@ -4,9 +4,11 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { detectRateLimit, isRateLimit, parseResetAt, DEFAULT_PAUSE_MS } from '../rate-limit.mjs';
-import { extractJson, mentionsExitCode, parseQa, validatePlan, waitsForApproval } from '../plan.mjs';
+import { cannotFinish, extractJson, mentionsExitCode, parseQa, validatePlan, waitsForApproval } from '../plan.mjs';
 import { fileList, resumePrompt, workerPrompt } from '../prompts.mjs';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { goalRemoteUrl, prepareWorkspace } from '../workspace.mjs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildArgs, childEnv, cmdlineLength, permissionRoot, parseCommand, resolveCommand, resolveWindowsClaude, scriptFromCmdShim } from '../runner.mjs';
@@ -152,4 +154,43 @@ test('L2: done_when dựa vào mã thoát bị từ chối; resumePrompt nêu m�
   assert.ok(p.includes('A-1') && p.includes('A-2') && p.includes('A-3'));
   assert.match(p, /TỪ CHỐI 1 hành động/);
   assert.match(resumePrompt(a('A-9', 'approved', 'x')), /A-9/); // vẫn nhận một đối tượng
+});
+
+test('L3: cannotFinish chỉ nhận khi câu trả lời bắt đầu bằng mã', () => {
+  assert.ok(cannotFinish('KHONG_THE_HOAN_THANH: cần push'));
+  assert.ok(cannotFinish('  **KHONG_THE_HOAN_THANH** vì bị từ chối'));
+  assert.ok(!cannotFinish('Đã xong. Tôi không dùng mã KHONG_THE_HOAN_THANH vì hoàn thành được.'));
+  assert.ok(!cannotFinish(''));
+});
+
+test('L3: validatePlan từ chối phòng chỉ đọc với lý do rõ', () => {
+  const p = JSON.stringify({ goal_summary: 's', tasks: [t('a', 'qa')] });
+  assert.match(validatePlan(p, DEPS, { readOnly: ['qa'] }).errors[0], /chỉ đọc/);
+});
+
+test('L3: prepareWorkspace tạo kho git riêng trong kho công ty, remote cấu hình được, chép agents/skills', () => {
+  const root = mkdtempSync(join(tmpdir(), 'orch-ws-'));
+  const g = (...a) => execFileSync('git', a, { encoding: 'utf8' }).trim();
+  g('init', '-q', root); // kho của công ty
+  const companyHead = g('-C', root, 'symbolic-ref', 'HEAD');
+  mkdirSync(join(root, '.claude', 'agents'), { recursive: true });
+  writeFileSync(join(root, '.claude', 'agents', 'ceo.md'), 'ceo');
+  mkdirSync(join(root, '.claude', 'skills', 'handoff'), { recursive: true });
+  writeFileSync(join(root, '.claude', 'skills', 'handoff', 'SKILL.md'), 's');
+  const dir = join(root, 'workspace', 'G-20261220-01');
+  const dataDir = join(root, 'data');
+  const r = prepareWorkspace({ root, dir, goalId: 'G-20261220-01', dataDir, gitIdentity: { name: 'A', email: 'a@b' } });
+  assert.equal(r.error, null);
+  assert.equal(realpathSync(g('-C', dir, 'rev-parse', '--show-toplevel')), realpathSync(dir));
+  assert.equal(g('-C', dir, 'symbolic-ref', '--short', 'HEAD'), 'main');
+  assert.equal(r.remote, join(dataDir, 'remotes', 'G-20261220-01.git'));
+  assert.equal(g('--git-dir', r.remote, 'rev-parse', '--is-bare-repository'), 'true');
+  assert.ok(existsSync(join(dir, '.claude', 'agents', 'ceo.md')) && existsSync(join(dir, '.claude', 'skills', 'handoff', 'SKILL.md')));
+  // gọi lại (mỗi lượt chạy) không lỗi; đổi cấu hình remote thì origin đổi theo, không tạo kho bare
+  const r2 = prepareWorkspace({ root, dir, goalId: 'G-20261220-01', dataDir, goalRemote: 'https://example.invalid/{goal_id}.git' });
+  assert.equal(r2.error, null);
+  assert.equal(g('-C', dir, 'remote', 'get-url', 'origin'), 'https://example.invalid/G-20261220-01.git');
+  assert.equal(goalRemoteUrl((id) => `x/${id}`, 'G', 'D'), 'x/G');
+  g('-C', dir, 'checkout', '-q', '-b', 'nhanh-thu'); // agent đổi nhánh trong workspace
+  assert.equal(g('-C', root, 'symbolic-ref', 'HEAD'), companyHead); // kho công ty không bị đổi nhánh
 });
