@@ -3,21 +3,35 @@ import * as THREE from '../vendor/three.module.js';
 import { layoutDesks, floorSize } from './layout.mjs';
 import { statusInfo } from './status.mjs';
 
+// Vừa chữ vào khung: giảm cỡ chữ cho đến khi vừa; vẫn dài quá thì cắt và thêm "…".
+function fitText(g, text, font, maxW, size, minSize) {
+  let px = size;
+  for (; px > minSize; px -= 2) { g.font = font(px); if (g.measureText(text).width <= maxW) return { text, px }; }
+  g.font = font(minSize);
+  let t = text;
+  while (t.length > 1 && g.measureText(t + '…').width > maxW) t = t.slice(0, -1);
+  return { text: t === text ? t : t.trimEnd() + '…', px: minSize };
+}
+
 function labelSprite(text, sub) {
+  const W = 640, H = 128, PAD = 28;
   const c = document.createElement('canvas');
-  c.width = 512; c.height = 128;
+  c.width = W; c.height = H;
   const g = c.getContext('2d');
   g.fillStyle = 'rgba(15,23,42,.82)';
-  g.beginPath(); g.roundRect(4, 4, 504, 120, 24); g.fill();
-  g.fillStyle = '#fff'; g.textAlign = 'center';
-  g.font = 'bold 44px "Segoe UI", sans-serif';
-  g.fillText(text, 256, 58, 480);
-  g.fillStyle = '#cbd5e1'; g.font = '30px "Segoe UI", sans-serif';
-  g.fillText(sub ?? '', 256, 100, 480);
+  g.beginPath(); g.roundRect(4, 4, W - 8, H - 8, 24); g.fill();
+  g.textAlign = 'center';
+  const maxW = W - PAD * 2;
+  const name = fitText(g, text, (px) => `bold ${px}px "Segoe UI", sans-serif`, maxW, 46, 26);
+  g.fillStyle = '#fff'; g.font = `bold ${name.px}px "Segoe UI", sans-serif`;
+  g.fillText(name.text, W / 2, 58);
+  const sb = fitText(g, sub ?? '', (px) => `${px}px "Segoe UI", sans-serif`, maxW, 30, 20);
+  g.fillStyle = '#cbd5e1'; g.font = `${sb.px}px "Segoe UI", sans-serif`;
+  g.fillText(sb.text, W / 2, 100);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
-  sp.scale.set(2.4, 0.6, 1);
+  sp.scale.set(2.9, 0.58, 1);
   sp.renderOrder = 10;
   return sp;
 }

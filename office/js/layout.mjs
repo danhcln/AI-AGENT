@@ -1,6 +1,6 @@
 // Xếp bàn từ roster: bàn số `desk` (0..29) nằm ở lưới, tâm lưới là gốc tọa độ.
 export const DESK_COLS = 6;
-export const DESK_GAP_X = 3.6;
+export const DESK_GAP_X = 4.0;
 export const DESK_GAP_Z = 3.8;
 
 export function deskPosition(desk, cols = DESK_COLS, maxDesk = 29) {
