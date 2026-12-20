@@ -1,6 +1,6 @@
 // Xử lý trạng thái văn phòng bằng hàm thuần: snapshot từ /api/state và sự kiện SSE.
 export function createState() {
-  return { roster: null, agents: {}, goals: {}, tasks: {}, approvals: {} };
+  return { roster: null, agents: {}, goals: {}, tasks: {}, approvals: {}, usage: null };
 }
 
 const byId = (list) => Object.fromEntries((list ?? []).map((x) => [x.id, x]));
@@ -12,6 +12,7 @@ export function loadSnapshot(_state, snap) {
     goals: byId(snap.goals),
     tasks: byId(snap.tasks),
     approvals: byId(snap.approvals),
+    usage: snap.usage ?? null,
   };
 }
 
@@ -34,6 +35,10 @@ export function applyEvent(state, evt) {
       return { state: { ...state, tasks: { ...state.tasks, [payload.id]: payload } }, effects: [] };
     case 'approval':
       return { state: { ...state, approvals: { ...state.approvals, [payload.id]: payload } }, effects: [] };
+    case 'usage':
+      return { state: { ...state, usage: payload }, effects: [] };
+    case 'roster':
+      return Array.isArray(payload.agents) ? { state: { ...state, roster: payload }, effects: [] } : { state, effects: [] };
     default:
       return { state, effects: [] };
   }

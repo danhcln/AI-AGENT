@@ -1,4 +1,5 @@
 import { createScene } from './scene.js';
+import { createPanels } from './panels.js';
 import { createState, loadSnapshot, applyEvent, pendingApprovals, sortedGoals, tasksByGoal, agentStatus, statusCounts, systemNotices } from './state.mjs';
 import { STATUSES, STATUS_KEYS, statusInfo, APPROVAL_STATUS_LABELS, TASK_STATUS_LABELS, GOAL_STATUS_LABELS } from './status.mjs';
 import { parseQuery, resolveToken, reconnectDelay, stripToken } from './config.mjs';
@@ -16,7 +17,8 @@ let state = createState();
 let selectedAgent = null;
 
 // Văn phòng 3D v2 (máy dựng Hermes): nhãn tên agent vẽ bằng CSS2D vào #labels.
-const scene = createScene($('scene'), $('labels'), { onSelect: (id) => { selectedAgent = id; scene.select(id); renderChips(); renderDetail(); } });
+const scene = createScene($('scene'), $('labels'), { onSelect: (id) => { selectedAgent = id; scene.select(id); renderChips(); renderDetail(); panels?.openForAgent(id); },
+  onRoom: (room) => panels?.openForRoom(room) });
 
 function setConn(kind, text) {
   const b = $('conn'); b.className = 'badge ' + kind; b.textContent = text;
@@ -25,9 +27,15 @@ function setConn(kind, text) {
 async function api(path, opts = {}) {
   if (mock) throw new Error('mock');
   const r = await fetch(path, { ...opts, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(opts.headers ?? {}) } });
-  if (!r.ok) throw new Error(`${r.status}`);
+  if (!r.ok) {
+    let msg = '';
+    try { msg = (await r.json())?.error ?? ''; } catch { /* không phải JSON */ }
+    throw Object.assign(new Error(msg || `Lỗi ${r.status}`), { status: r.status, serverMessage: msg });
+  }
   return r.json();
 }
+
+const panels = createPanels({ api, getState: () => state, scene, isMock: mock });
 
 function syncScene() {
   scene.update(state);
@@ -90,6 +98,7 @@ function renderGoals() {
 function dispatch(evt) {
   const r = applyEvent(state, evt);
   state = r.state;
+  setTimeout(() => panels.refresh(evt.type));
   for (const e of r.effects) if (e.kind === 'envelope') scene.sendEnvelope(e.from, e.to);
   render();
 }
@@ -129,17 +138,15 @@ $('goalform').addEventListener('submit', async (e) => {
   } catch { $('msg').textContent = 'Không tạo được mục tiêu.'; }
 });
 for (const [btn, panel] of [['btn-ap', 'p-ap'], ['btn-goal', 'p-goal']]) {
-  $(btn).addEventListener('click', () => {
-    const el = $(panel), on = !el.classList.contains('on');
-    for (const p of ['p-ap', 'p-goal']) $(p).classList.remove('on');
-    el.classList.toggle('on', on);
-  });
+  $(btn).addEventListener('click', () => panels.open(panel)); // mở một bảng thì bảng khác đóng
 }
 
 // --- Dữ liệu ---
 async function loadState() {
   state = loadSnapshot(state, await api('/api/state'));
   render();
+  panels.refresh('snapshot');
+  panels.onConnect();
 }
 
 let attempt = 0, es = null;
@@ -151,9 +158,10 @@ function connect() {
     attempt = 0; setConn('live', 'TRỰC TIẾP');
     try { await loadState(); } catch { /* chờ sự kiện */ }
   };
-  for (const type of ['goal', 'task', 'approval', 'status']) {
+  for (const type of ['goal', 'task', 'approval', 'status', 'usage', 'roster']) {
     es.addEventListener(type, (m) => { try { dispatch({ type, payload: JSON.parse(m.data) }); } catch { /* bỏ qua dữ liệu hỏng */ } });
   }
+  es.addEventListener('log', (m) => { try { panels.onLog(JSON.parse(m.data)); } catch { /* bỏ qua dữ liệu hỏng */ } });
   es.onerror = () => {
     es.close(); setConn('lost', 'Mất kết nối');
     setTimeout(connect, reconnectDelay(attempt++));

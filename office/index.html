@@ -53,6 +53,34 @@
   .vp-icon[data-kind="error"] { background:#fee2e2; color:#991b1b; }
   .vp-icon[data-kind="blocked"] { background:#ffedd5; color:#9a3412; }
   #msg { position:fixed; z-index:4; left:14px; top:44px; font-size:12px; color:#b91c1c; }
+  .tb.act { background:var(--ink); color:#fff; }
+  #quota-chip { font:inherit; font-size:12px; font-weight:700; padding:6px 10px; border-radius:10px; border:1px solid var(--line); background:var(--card); cursor:pointer; color:var(--ink); white-space:nowrap; }
+  #quota-chip[data-level="warn"] { background:#fef3c7; border-color:#f59e0b; } #quota-chip[data-level="full"] { background:#fee2e2; border-color:#ef4444; color:#7f1d1d; }
+  .panel.wide { width:min(1100px,calc(100vw - 24px)); } .panel.mid { width:min(520px,calc(100vw - 24px)); }
+  .panel h4 { margin:12px 0 4px; font-size:12px; color:var(--sub); text-transform:uppercase; letter-spacing:.04em; }
+  .panel select, .panel input, .panel textarea { font:inherit; font-size:13px; padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:#fff; color:var(--ink); max-width:100%; }
+  .fld { display:flex; flex-direction:column; gap:3px; margin-top:8px; font-size:12px; font-weight:700; color:var(--sub); } .fld input, .fld select, .fld textarea { font-weight:400; color:var(--ink); width:100%; }
+  .primary { font:inherit; font-weight:700; font-size:13px; margin-top:10px; padding:7px 16px; border:0; border-radius:8px; background:#3366cc; color:#fff; cursor:pointer; } .primary:disabled { opacity:.5; cursor:default; }
+  .mini { font:inherit; font-size:11px; font-weight:700; padding:2px 8px; border:1px solid var(--line); background:#fff; border-radius:6px; cursor:pointer; color:var(--ink); } .mini.no { color:#b91c1c; border-color:#fca5a5; }
+  .pmsg { font-size:12px; margin-top:8px; } .pmsg.err { color:#b91c1c; font-weight:600; } .pmsg.ok { color:#15803d; font-weight:600; }
+  .kb { display:flex; gap:8px; overflow-x:auto; align-items:flex-start; padding-bottom:6px; }
+  .kcol { flex:0 0 168px; background:rgba(226,232,240,.7); border-radius:10px; padding:6px; } .khead { font-size:12px; font-weight:800; margin-bottom:6px; }
+  .kcard { background:#fff; border:1px solid var(--line); border-left:4px solid #94a3b8; border-radius:8px; padding:6px 8px; margin-bottom:6px; cursor:pointer; }
+  .kcard.prio-high { border-left-color:#ef4444; } .kcard.prio-normal { border-left-color:#3b82f6; }
+  .kt { font-size:12px; font-weight:700; word-break:break-word; } .km { font-size:10px; color:var(--sub); } .ka { display:flex; flex-wrap:wrap; gap:4px; margin-top:4px; }
+  .logbar { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:6px; }
+  .logbox { height:min(420px,calc(100vh - 280px)); overflow:auto; background:#0f172a; color:#e2e8f0; border-radius:8px; padding:6px 8px; font:12px/1.5 Consolas,monospace; }
+  .ll { display:flex; gap:6px; } .ll .lt { color:#64748b; } .ll b { color:#7dd3fc; } .ll .lk { color:#a5b4fc; min-width:64px; } .ll .lx { white-space:pre-wrap; word-break:break-word; flex:1; }
+  .ll.k-error .lx { color:#fca5a5; } .ll.k-approval .lx { color:#fcd34d; } .ll.k-result .lx { color:#86efac; }
+  .hgrp { margin-top:10px; font-size:11px; font-weight:800; color:var(--sub); text-transform:uppercase; }
+  .hrow { display:flex; gap:6px; align-items:center; padding:5px 0; border-top:1px solid var(--line); } .hrow.off { opacity:.55; } .hrow .hn { flex:1; font-size:13px; } .hrow .dot { width:10px; height:10px; border-radius:50%; flex:0 0 auto; }
+  .kpi { width:100%; border-collapse:collapse; font-size:12px; } .kpi th { text-align:left; color:var(--sub); padding:3px 6px; } .kpi td { padding:4px 6px; border-top:1px solid var(--line); }
+  .bar { display:inline-block; width:80px; height:8px; background:#e2e8f0; border-radius:4px; vertical-align:middle; margin-right:6px; overflow:hidden; } .bar i { display:block; height:100%; background:#3b82f6; }
+  .mem { width:100%; margin-top:8px; font-family:Consolas,monospace; }
+  .meter { height:10px; background:#e2e8f0; border-radius:5px; overflow:hidden; margin:6px 0; } .meter i { display:block; height:100%; } .meter i.ok { background:#16a34a; } .meter i.warn { background:#f59e0b; } .meter i.full { background:#ef4444; }
+  .qrow { display:flex; justify-content:space-between; font-size:13px; padding:3px 0; border-top:1px solid var(--line); }
+  .vp-room { pointer-events:auto; cursor:pointer; } .vp-room:hover { background:#fff; outline:1px solid #3366cc; }
+  @media (max-width:760px) { .top { flex-wrap:wrap; } .sum { display:none; } }
 </style>
 </head>
 <body>
@@ -61,6 +89,13 @@
 <div class="top">
   <h1 id="title">Văn phòng AI</h1><span id="conn" class="badge">…</span>
   <span class="sum" id="sum"></span>
+  <button id="quota-chip" data-panel="quota" data-level="unknown">⚡ Hạn mức</button>
+  <button class="tb" data-panel="assign">Giao việc</button>
+  <button class="tb" data-panel="kanban">Kanban</button>
+  <button class="tb" data-panel="logs">Nhật ký</button>
+  <button class="tb" data-panel="hr">Nhân sự</button>
+  <button class="tb" data-panel="kpi">KPI</button>
+  <button class="tb" data-panel="memory">Bộ nhớ</button>
   <button class="tb" id="btn-goal">Mục tiêu</button>
   <button class="tb" id="btn-ap">Chờ duyệt<b id="apcount"></b></button>
 </div>
@@ -70,6 +105,13 @@
 <div class="panel" id="p-goal"><h3>Mục tiêu và công việc</h3>
   <form class="goalform" id="goalform"><input id="goaltext" maxlength="4000" placeholder="Nhập mục tiêu mới…" autocomplete="off"><button type="submit">Giao việc</button></form>
   <div id="goals"></div></div>
+<div class="panel mid" id="p-assign"></div>
+<div class="panel wide" id="p-kanban"></div>
+<div class="panel wide" id="p-logs"></div>
+<div class="panel mid" id="p-hr"></div>
+<div class="panel mid" id="p-kpi"></div>
+<div class="panel mid" id="p-memory"></div>
+<div class="panel mid" id="p-quota"></div>
 <div class="dock"><div id="detail" hidden></div><div id="chips"></div></div>
 <script type="module" src="js/main.js"></script>
 </body>
