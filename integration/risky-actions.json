@@ -101,11 +101,15 @@
   ],
   "write_verbs_pattern": "(?:>|\\btee\\b|\\brm\\b|\\bdel\\b|\\berase\\b|\\bmv\\b|\\bmove\\b|\\bcp\\b|\\bcopy\\b|\\bren(?:ame)?\\b|\\bmkdir\\b|\\bmd\\b|\\btouch\\b|\\bsed\\s+-i|Set-Content|Add-Content|Out-File|New-Item|Remove-Item|Move-Item|Copy-Item|Rename-Item|Clear-Content)",
   "scoped_allow": [
-    "^node\\s+--test\\b",
-    "^node\\s+[^\\s-][^\\s]*\\.(?:mjs|js|cjs)(?:\\s|$)",
+    "^node(?:\\.exe)?\\s+--test\\b",
+    "^node(?:\\.exe)?\\s+(?:--version|-v)\\s*$",
+    "^node(?:\\.exe)?\\s+(?:\\\"[^\\\"]+\\.(?:mjs|js|cjs)\\\"|'[^']+\\.(?:mjs|js|cjs)'|[^\\s\\\"'-][^\\s\\\"']*\\.(?:mjs|js|cjs))(?:\\s|$)",
     "^npm\\s+(?:test|ci)\\b",
+    "^npm\\s+(?:--version|-v)\\s*$",
     "^npm\\s+run\\s+[\\w:.-]+",
-    "^git\\s+(?:status|diff|add|commit|log|init)\\b",
+    "^git(?:\\s+-C\\s+(?:\"[^\"]*\"|\\'[^\\']*\\'|[^\\s\"\\']+))?\\s+(?:status|diff|add|commit|log|init|rev-parse)\\b",
+    "^git(?:\\s+-C\\s+(?:\"[^\"]*\"|\\'[^\\']*\\'|[^\\s\"\\']+))?\\s+remote\\s+-v\\s*$",
+    "^git(?:\\s+-C\\s+(?:\"[^\"]*\"|\\'[^\\']*\\'|[^\\s\"\\']+))?\\s+branch\\s+--show-current\\s*$",
     "^(?:ls|dir|cat|type|head|tail|mkdir|echo)(?:\\s|$)",
     "^python3?\\s+[^\\s-][^\\s]*\\.py(?:\\s|$)"
   ],
