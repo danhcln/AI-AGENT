@@ -149,6 +149,16 @@ test('kế hoạch hợp lệ (có khối ```json) → chạy đúng thứ tự 
   const qaCalls = calls.filter((c) => c.agent === 'qa');
   assert.match(qaCalls[0].prompt, /"chưa làm vì cần xác nhận"/);
   assert.match(qaCalls[0].prompt, /Đừng đòi mã thoát/); // L2 mục 5
+  // L4: dữ kiện đo sẵn và luật chấm
+  assert.match(qaCalls[0].prompt, /Dữ kiện do HỆ THỐNG đo sẵn/);
+  assert.match(qaCalls[0].prompt, /Phê duyệt: việc này không có yêu cầu duyệt nào/);
+  assert.match(qaCalls[0].prompt, /git ls-remote origin: \(remote chưa có nhánh nào\)/);
+  assert.match(qaCalls[0].prompt, /Số từ của a\.md: 1 /);
+  assert.match(qaCalls[0].prompt, /Verdict CHỈ dựa vào từng điều kiện trong done_when/);
+  assert.match(qaCalls[0].prompt, /"Góp ý:"/);
+  assert.match(ceoCall.prompt, /- engineering: .*\[CHẠY ĐƯỢC LỆNH/);
+  assert.match(ceoCall.prompt, /- finance: .*\[chỉ đọc và ghi file, KHÔNG chạy lệnh hay git\]/);
+  assert.match(ceoCall.prompt, /chia 3 đến 5 việc cho ít nhất 3 phòng/);
   assert.match(ceoCall.prompt, /KHÔNG dùng mã thoát/);
   assert.deepEqual(qaCalls.map((c) => c.args[c.args.indexOf('--model') + 1]), ['haiku', 'haiku', 'haiku']);
   assert.ok(eng.prompt.includes(join(s.root, 'workspace', g.id, 'b.md'))); // đường dẫn tuyệt đối của sản phẩm phụ thuộc
@@ -264,6 +274,8 @@ test('approval pending → waiting_approval → duyệt → --resume, guard cho 
   assert.match(work[1].prompt, /DUYỆT/);
   assert.equal(work[1].guard.decision, 'allow');
   assert.equal(s.store.getApproval(t.approval_ids[0]).status, 'consumed');
+  const qaPromptText = s.calls().find((c) => c.agent === 'qa').prompt;
+  assert.ok(qaPromptText.includes(`Phê duyệt ${t.approval_ids[0]} (đã duyệt và ĐÃ CHẠY): git push origin main`)); // L4
   assert.ok(s.logs.some((l) => /--resume giữ nguyên session_id/.test(l)));
   await s.close();
 });
@@ -593,5 +605,22 @@ test('L3: phê duyệt bị thay bằng lệnh hơi khác → nêu lại một l
   assert.equal(s.store.getApproval(idB).status, 'consumed');
   assert.deepEqual(expired, [idA]);
   assert.ok(s.logs.some((l) => l.includes(`${idA} (approved) hết hiệu lực`)));
+  await s.close();
+});
+
+test('L4: CEO đòi commit ở phòng không chạy được lệnh, hoặc done_when không đo được → bị nhắc sửa', async () => {
+  const bad = plan([
+    { ...ptask('bao-gia', 'finance'), brief: 'Viết bao-gia.md rồi commit', done_when: 'Có bao-gia.md đã commit' },
+    { ...ptask('de-xuat', 'solutions'), done_when: 'de-xuat.md in vừa 1 trang A4' },
+  ]);
+  const good = plan([ptask('bao-gia', 'finance'), ptask('de-xuat', 'solutions')]);
+  const s = await setup({ ceo: [{ result: JSON.stringify(bad) }, { result: JSON.stringify(good) }], qa: [PASS] });
+  await s.orch.start();
+  const g = s.store.createGoal('Đề xuất kèm báo giá');
+  await waitFor(() => goalDone(s, g.id), 10_000, 'goal xong');
+  assert.equal(s.store.getGoal(g.id).status, 'done');
+  const fix = s.calls().filter((c) => c.agent === 'ceo')[1].prompt;
+  assert.match(fix, /"finance" không chạy được lệnh/);
+  assert.match(fix, /không đo được \("vừa 1 trang"\)/);
   await s.close();
 });

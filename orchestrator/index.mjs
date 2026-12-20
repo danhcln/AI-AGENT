@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { buildArgs, childEnv, cmdlineLength, killTree, MAX_CMDLINE, resolveCommand, runClaude } from './runner.mjs';
 import { cannotFinish, parseQa, validatePlan } from './plan.mjs';
 import { prepareWorkspace } from './workspace.mjs';
+import { measureFacts } from './facts.mjs';
 import { ceoFixPrompt, ceoPrompt, qaPrompt, resumePrompt, workerPrompt } from './prompts.mjs';
 
 export { isRateLimit, parseResetAt, detectRateLimit } from './rate-limit.mjs';
@@ -175,6 +176,8 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
   }
   // Phòng được giao việc: bỏ phòng chỉ đọc (QA) vì không ghi được sản phẩm (L3).
   const assignable = () => departments().filter((x) => !x.read_only);
+  // Phòng chạy được lệnh (Bash/PowerShell); phòng khác chỉ đọc và ghi file (L4).
+  const canRunCommands = (d) => (d.tools ?? []).some((x) => /^(Bash|PowerShell)\b/.test(x));
   const resultFile = (task) => join(workspace(task.goal_id), '.orchestrator', `${task.id}.md`);
   const readResult = (task) => {
     try { return readFileSync(resultFile(task), 'utf8'); } catch { return ''; }
@@ -262,7 +265,7 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
     store.registerSession(sessionId, { agent_id: d.agent, department: d.id, task_id: null });
     emit({ agent_id: d.agent, department: d.id, status: 'working', session_id: sessionId, detail: `Lập kế hoạch ${goal.id}` });
     startRun({
-      key: `goal:${goal.id}`, kind: 'plan', dept: d, prompt: ceoPrompt(goal, assignable(), { maxTasks: cfg.maxTasksPerGoal }),
+      key: `goal:${goal.id}`, kind: 'plan', dept: d, prompt: ceoPrompt(goal, assignable().map((x) => ({ ...x, runs_commands: canRunCommands(x) })), { maxTasks: cfg.maxTasksPerGoal }),
       sessionId, cwd: workspace(goal.id), goalId: goal.id, taskId: `plan:${goal.id}`, // F-05: guard biết đây là lượt của công ty
       onDone: (res) => onPlanDone(goal.id, d, res, sessionId, 0),
     });
@@ -285,6 +288,7 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
     if (!res.ok) { failGoal(goalId, `CEO lỗi: ${describe(res, d)}`); return; }
     const v = validatePlan(res.resultText, assignable().map((x) => x.id), {
       maxTasks: cfg.maxTasksPerGoal, readOnly: departments().filter((x) => x.read_only).map((x) => x.id),
+      noShell: assignable().filter((x) => !canRunCommands(x)).map((x) => x.id),
     });
     if (v.errors) {
       if (round >= 1) { failGoal(goalId, `Kế hoạch vẫn sai sau khi nhắc sửa: ${v.errors.join('; ')}`); return; }
@@ -437,7 +441,13 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
       detail: `Chấm ${task.id}: ${task.title}`, link: { kind: 'report', from: task.agent, to: qd.agent } });
     startRun({
       key: `task:${task.id}`, kind: 'qa', dept: qdRun, sessionId, cwd, taskId: task.id, goalId: task.goal_id,
-      prompt: qaPrompt({ task, dept: wd, files: listFiles(cwd), cwd }),
+      prompt: (() => {
+        const files = listFiles(cwd);
+        // L4: dữ kiện đo sẵn để QA không phải đi tìm (phê duyệt, remote, số từ)
+        prepare(task.goal_id);
+        const facts = measureFacts({ cwd, approvals: approvalsOf(store.getTask(task.id)), files });
+        return qaPrompt({ task, dept: wd, files, cwd, facts });
+      })(),
       onDone: (res) => onQaDone(task.id, qd, res, sessionId),
     });
   }

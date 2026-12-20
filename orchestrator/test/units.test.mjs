@@ -4,8 +4,9 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { detectRateLimit, isRateLimit, parseResetAt, DEFAULT_PAUSE_MS } from '../rate-limit.mjs';
-import { cannotFinish, extractJson, mentionsExitCode, parseQa, validatePlan, waitsForApproval } from '../plan.mjs';
-import { fileList, resumePrompt, workerPrompt } from '../prompts.mjs';
+import { cannotFinish, extractJson, mentionsExitCode, needsCommands, unmeasurable, parseQa, validatePlan, waitsForApproval } from '../plan.mjs';
+import { ceoPrompt, fileList, qaPrompt, resumePrompt, workerPrompt } from '../prompts.mjs';
+import { countWords, measureFacts } from '../facts.mjs';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { goalRemoteUrl, prepareWorkspace } from '../workspace.mjs';
@@ -193,4 +194,53 @@ test('L3: prepareWorkspace tạo kho git riêng trong kho công ty, remote cấu
   assert.equal(goalRemoteUrl((id) => `x/${id}`, 'G', 'D'), 'x/G');
   g('-C', dir, 'checkout', '-q', '-b', 'nhanh-thu'); // agent đổi nhánh trong workspace
   assert.equal(g('-C', root, 'symbolic-ref', 'HEAD'), companyHead); // kho công ty không bị đổi nhánh
+});
+
+test('L4: needsCommands, unmeasurable, validatePlan với noShell', () => {
+  for (const x of ['commit file lên kho', 'git push origin main', 'chạy kiểm thử npm test', 'kết quả git ls-remote']) assert.ok(needsCommands(x), x);
+  for (const x of ['Có file bao-gia.md với 5 dòng', 'Bảng có cột Tổng']) assert.ok(!needsCommands(x), x);
+  assert.equal(unmeasurable('in vừa 1 trang A4'), 'vừa 1 trang');
+  assert.equal(unmeasurable('Có 3 mục'), null);
+  const p = JSON.stringify({ goal_summary: 's', tasks: [{ ...t('a', 'sales'), done_when: 'Có a.md đã commit' }, t('b', 'engineering')] });
+  const r = validatePlan(p, DEPS, { noShell: ['sales'] });
+  assert.equal(r.errors.length, 1);
+  assert.match(r.errors[0], /"sales" không chạy được lệnh/);
+  assert.ok(validatePlan(JSON.stringify({ goal_summary: 's', tasks: [{ ...t('b', 'engineering'), done_when: 'Nhánh main có trên remote sau git push' }] }),
+    DEPS, { noShell: ['sales'] }).plan);
+});
+
+test('L4: ceoPrompt gắn nhãn phòng chạy được lệnh, số việc nhất quán với maxTasks', () => {
+  const deps = [{ id: 'engineering', name: 'Kỹ thuật', role: 'r', runs_commands: true }, { id: 'sales', name: 'KD', role: 'r', runs_commands: false }];
+  const p = ceoPrompt({ id: 'G', text: 'x' }, deps, { maxTasks: 5 });
+  assert.match(p, /- engineering: Kỹ thuật\. r \[CHẠY ĐƯỢC LỆNH/);
+  assert.match(p, /- sales: KD\. r \[chỉ đọc và ghi file/);
+  assert.match(p, /Tối đa 5 việc/);
+  assert.match(p, /chia 3 đến 5 việc cho ít nhất 3 phòng/);
+  assert.match(ceoPrompt({ id: 'G', text: 'x' }, deps, { maxTasks: 2 }), /chia 2 đến 2 việc cho ít nhất 2 phòng/);
+});
+
+test('L4: measureFacts đo phê duyệt, remote, số từ; qaPrompt đưa dữ kiện vào', () => {
+  assert.equal(countWords('Xin chào   thế giới - 2026 —'), 5);
+  const root = mkdtempSync(join(tmpdir(), 'orch-facts-'));
+  const dir = join(root, 'workspace', 'G-1');
+  prepareWorkspace({ root, dir, goalId: 'G-1', dataDir: join(root, 'data'), gitIdentity: { name: 'A', email: 'a@b' } });
+  writeFileSync(join(dir, 'bao-cao.md'), 'Một hai ba bốn năm\nsáu');
+  const g = (...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8' });
+  g('add', 'bao-cao.md');
+  g('commit', '-q', '-m', 'Báo cáo');
+  g('push', '-q', 'origin', 'main');
+  const approvals = [
+    { id: 'A-1', status: 'consumed', action: { tool_name: 'Bash', summary: 'git push origin main' } },
+    { id: 'A-2', status: 'rejected', action: { tool_name: 'Bash', summary: 'npm publish' } },
+  ];
+  const facts = measureFacts({ cwd: dir, approvals, files: ['bao-cao.md', 'x.bin'] });
+  assert.ok(facts.includes('Phê duyệt A-1 (đã duyệt và ĐÃ CHẠY): git push origin main'));
+  assert.ok(facts.includes('Phê duyệt A-2 (bị từ chối): npm publish'));
+  assert.ok(facts.some((f) => /^git ls-remote origin: [0-9a-f]{40} refs\/heads\/main$/.test(f)), facts.join('\n'));
+  assert.ok(facts.some((f) => /^git log cục bộ .*Báo cáo/.test(f)));
+  assert.ok(facts.includes('Số từ của bao-cao.md: 6 (số dòng: 2)'));
+  assert.ok(!facts.some((f) => f.includes('x.bin')));
+  const q = qaPrompt({ task: { id: 'T', title: 't', done_when: 'd', brief: 'b' }, dept: { name: 'n', quality_gate: ['q'] }, files: ['bao-cao.md'], cwd: dir, facts });
+  assert.match(q, /- Phê duyệt A-1 \(đã duyệt và ĐÃ CHẠY\)/);
+  assert.match(q, /Không đi tìm trạng thái phê duyệt/);
 });

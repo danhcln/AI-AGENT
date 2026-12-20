@@ -28,7 +28,9 @@ const cut = (s, n) => {
 };
 
 export function ceoPrompt(goal, departments, { maxTasks = 8 } = {}) {
-  const list = departments.map((d) => `- ${d.id}: ${d.name}. ${d.role}`).join('\n');
+  const tag = (d) => (d.runs_commands ? ' [CHẠY ĐƯỢC LỆNH: git, commit, push, chạy kiểm thử]' : ' [chỉ đọc và ghi file, KHÔNG chạy lệnh hay git]');
+  const list = departments.map((d) => `- ${d.id}: ${d.name}. ${d.role}${d.runs_commands === undefined ? '' : tag(d)}`).join('\n');
+  const minTasks = Math.min(3, maxTasks);
   return [
     `Mục tiêu của Chủ tịch (${goal.id}):`,
     cut(goal.text, 4000),
@@ -43,6 +45,11 @@ export function ceoPrompt(goal, departments, { maxTasks = 8 } = {}) {
     'Việc cần hành động rủi ro (git push, gửi email...) thì giao thẳng hành động đó: hệ thống tự hỏi Chủ tịch khi người làm thực hiện.',
     'done_when phải kiểm bằng bằng chứng QA đọc được: nội dung file, đầu ra của lệnh mà người làm lưu vào file, nhánh có trên remote (git ls-remote).',
     'KHÔNG dùng mã thoát (exit code, $?) làm điều kiện: công cụ Bash không trả mã thoát khi lệnh thành công.',
+    'Chỉ giao commit, push, chạy lệnh cho phòng có nhãn [CHẠY ĐƯỢC LỆNH]. Phòng khác chỉ ghi file: brief và done_when của họ không được đòi git, commit, push hay chạy lệnh.',
+    `Mục tiêu nhiều mặt (ví dụ đề xuất kèm báo giá, mã kèm tài liệu) thì chia ${minTasks} đến ${maxTasks} việc cho ít nhất ${minTasks} phòng khác nhau; mục tiêu chỉ một việc cụ thể thì một việc là đủ.`,
+    'done_when chỉ gồm điều đo được bằng cách đọc file trong thư mục làm việc hoặc kết quả git (file nào, có mục nào, bao nhiêu mục, nhánh nào trên remote).',
+    'KHÔNG viết tiêu chí cảm tính hay không đo được ("ngắn gọn", "chuyên nghiệp", "hấp dẫn", "in vừa 1 trang A4").',
+    'Chỉ đặt giới hạn số từ khi Chủ tịch yêu cầu trong mục tiêu, và khi đặt thì phải ghi trong done_when (không chỉ trong brief).',
     'KHÔNG tạo việc kiểm tra hay QA riêng: hệ thống tự cho QA chấm từng việc. Phòng chỉ đọc không có trong danh sách trên.',
     'Mỗi mục tiêu có kho git riêng trong thư mục làm việc (remote origin đã cấu hình); việc cần git thì làm trong kho này.',
   ].join('\n');
@@ -110,19 +117,31 @@ export function resumePrompt(approvals) {
   return parts.join('\n');
 }
 
-export function qaPrompt({ task, dept, files, cwd }) {
+// facts: dữ kiện do hệ thống đo sẵn (L4), xem facts.mjs.
+export function qaPrompt({ task, dept, files, cwd, facts = [] }) {
   return [
     `Kiểm tra độc lập việc ${task.id}: ${task.title} (phòng ${dept.name}).`,
     '',
-    `Điều kiện hoàn thành: ${task.done_when}`,
-    `Tiêu chuẩn chất lượng của phòng: ${dept.quality_gate.join('; ')}`,
-    `Mô tả việc: ${cut(task.brief || task.title, 2000)}`,
+    `Điều kiện hoàn thành (done_when, căn cứ DUY NHẤT để chấm): ${task.done_when}`,
+    `Tiêu chuẩn chất lượng của phòng (chỉ để góp ý): ${dept.quality_gate.join('; ')}`,
+    `Mô tả việc (chỉ để hiểu bối cảnh): ${cut(task.brief || task.title, 2000)}`,
     '',
     `Thư mục làm việc: ${cwd}`,
     'File trong thư mục làm việc:',
     files.length ? fileList(cwd, files).map((f) => `- ${f}`).join('\n') : '(không có file nào)',
     '',
-    'Đọc file để tìm bằng chứng. Thiếu bằng chứng thì không đạt. Không sửa file nào.',
+    ...(facts.length ? [
+      'Dữ kiện do HỆ THỐNG đo sẵn (đúng, không cần kiểm lại; dùng số từ này thay cho tự ước lượng):',
+      ...facts.map((f) => `- ${f}`),
+      '',
+    ] : []),
+    'Chỉ đọc file trong thư mục làm việc. Không đi tìm trạng thái phê duyệt hay remote ở nơi khác: dữ kiện ở trên là nguồn duy nhất '
+      + '(file mẫu hay dữ liệu thử ở chỗ khác không phải sự thật của việc này).',
+    'Verdict CHỈ dựa vào từng điều kiện trong done_when. Ngoài ra chỉ có hai lý do được đánh trượt: lộ khóa, mật khẩu, token; '
+      + 'hoặc trình bày dữ kiện bịa như thật.',
+    'Điều chỉ có trong mô tả việc, tiêu chuẩn phòng, hoặc tiêu chí cảm tính không đo được: ghi vào notes với chữ "Góp ý:", KHÔNG đánh trượt. '
+      + 'Không tự thêm yêu cầu mà done_when không nêu (ví dụ đòi push khi done_when không nhắc tới).',
+    'Điều kiện đo được trong done_when mà thiếu bằng chứng thì không đạt. Không sửa file nào.',
     DATA_NOT_INSTRUCTIONS,
     'Nếu done_when yêu cầu một hành động (push, gửi, triển khai...) mà sản phẩm chỉ ghi "đang chờ duyệt", '
       + '"chưa làm vì cần xác nhận" hay tương tự, không có bằng chứng đã thực hiện, thì verdict là "fail".',
