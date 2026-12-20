@@ -14,9 +14,9 @@ if (parseQuery(location.search).token) {
 }
 let state = createState();
 let selectedAgent = null;
-let rosterKey = '';
 
-const scene = createScene($('scene'), { onSelect: (id) => { selectedAgent = id; renderChips(); renderDetail(); } });
+// Văn phòng 3D v2 (máy dựng Hermes): nhãn tên agent vẽ bằng CSS2D vào #labels.
+const scene = createScene($('scene'), $('labels'), { onSelect: (id) => { selectedAgent = id; scene.select(id); renderChips(); renderDetail(); } });
 
 function setConn(kind, text) {
   const b = $('conn'); b.className = 'badge ' + kind; b.textContent = text;
@@ -29,10 +29,8 @@ async function api(path, opts = {}) {
   return r.json();
 }
 
-function syncScene(prevAgents) {
-  const key = JSON.stringify(state.roster?.agents ?? []);
-  if (key !== rosterKey && state.roster) { rosterKey = key; scene.setRoster(state.roster); prevAgents = {}; }
-  for (const a of state.roster?.agents ?? []) scene.setStatus(a.agent_id, agentStatus(state, a.agent_id));
+function syncScene() {
+  scene.update(state);
 }
 
 function render() {
@@ -175,4 +173,4 @@ async function startMock() {
 if (mock) startMock();
 else if (!token) { setConn('lost', 'Thiếu token'); $('msg').textContent = 'Mở lại bằng đường dẫn có ?token=…'; }
 else { connect(); }
-window.__office = { get state() { return state; }, scene };
+window.__office = { get state() { return state; }, scene, dispatch };

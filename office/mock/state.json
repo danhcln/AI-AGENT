@@ -5,82 +5,113 @@
    {
     "agent_id": "ceo",
     "department": "executive",
-    "display_name": "CEO",
+    "display_name": "Ban điều hành",
     "title": "Giám đốc điều hành",
     "color": "#3366cc",
-    "desk": 0
+    "desk": 0,
+    "role": "lead"
    },
    {
     "agent_id": "sales",
     "department": "sales",
     "display_name": "Kinh doanh",
-    "title": "Trưởng phòng",
+    "title": "Trưởng phòng kinh doanh",
     "color": "#2e9e5b",
-    "desk": 1
-   },
-   {
-    "agent_id": "solutions",
-    "department": "solutions",
-    "display_name": "Giải pháp",
-    "title": "Kiến trúc sư giải pháp",
-    "color": "#e07a1f",
-    "desk": 2
-   },
-   {
-    "agent_id": "engineering",
-    "department": "engineering",
-    "display_name": "Kỹ thuật",
-    "title": "Kỹ sư",
-    "color": "#7c3aed",
-    "desk": 3
-   },
-   {
-    "agent_id": "qa",
-    "department": "qa",
-    "display_name": "Kiểm định",
-    "title": "QA",
-    "color": "#0ea5a4",
-    "desk": 4
-   },
-   {
-    "agent_id": "finance",
-    "department": "finance",
-    "display_name": "Tài chính",
-    "title": "Kế toán",
-    "color": "#c2410c",
-    "desk": 5
+    "desk": 1,
+    "role": "lead"
    },
    {
     "agent_id": "marketing",
     "department": "marketing",
     "display_name": "Marketing",
-    "title": "Truyền thông",
-    "color": "#db2777",
-    "desk": 6
+    "title": "Trưởng phòng marketing",
+    "color": "#e0762a",
+    "desk": 2,
+    "role": "lead"
    },
    {
-    "agent_id": "support",
-    "department": "support",
-    "display_name": "Hỗ trợ",
-    "title": "CSKH",
-    "color": "#0891b2",
-    "desk": 7
+    "agent_id": "solutions",
+    "department": "solutions",
+    "display_name": "Giải pháp AI",
+    "title": "Kiến trúc sư giải pháp",
+    "color": "#7a4fd0",
+    "desk": 3,
+    "role": "lead"
    },
    {
-    "agent_id": "legal",
-    "department": "legal",
-    "display_name": "Pháp chế",
-    "title": "Tuân thủ",
-    "color": "#65a30d",
-    "desk": 8
+    "agent_id": "engineering",
+    "department": "engineering",
+    "display_name": "Kỹ thuật",
+    "title": "Giám đốc kỹ thuật",
+    "color": "#1a8fa8",
+    "desk": 4,
+    "role": "lead"
+   },
+   {
+    "agent_id": "rnd",
+    "department": "rnd",
+    "display_name": "Nghiên cứu và phát triển",
+    "title": "Trưởng nhóm R&D",
+    "color": "#c23b6e",
+    "desk": 5,
+    "role": "lead"
+   },
+   {
+    "agent_id": "qa",
+    "department": "qa",
+    "display_name": "QA và Bảo mật",
+    "title": "Trưởng QA và bảo mật",
+    "color": "#d4382c",
+    "desk": 6,
+    "role": "lead"
+   },
+   {
+    "agent_id": "customer-success",
+    "department": "customer-success",
+    "display_name": "Chăm sóc khách hàng",
+    "title": "Trưởng chăm sóc khách hàng",
+    "color": "#2f7fd1",
+    "desk": 7,
+    "role": "lead"
+   },
+   {
+    "agent_id": "finance",
+    "department": "finance",
+    "display_name": "Tài chính",
+    "title": "Giám đốc tài chính",
+    "color": "#b8962e",
+    "desk": 8,
+    "role": "lead"
    },
    {
     "agent_id": "hr",
     "department": "hr",
     "display_name": "Nhân sự",
-    "title": "Hành chính",
-    "color": "#a16207",
-    "desk": 9
+    "title": "Trưởng phòng nhân sự",
+    "color": "#8a5a44",
+    "desk": 9,
+    "role": "lead"
+   },
+   {
+    "agent_id": "engineering-2",
+    "department": "engineering",
+    "display_name": "Kỹ sư 2",
+    "title": "Kỹ sư phần mềm",
+    "color": "#0f766e",
+    "desk": 10,
+    "role": "staff",
+    "model": "sonnet",
+    "enabled": true
+   },
+   {
+    "agent_id": "sales-2",
+    "department": "sales",
+    "display_name": "Kinh doanh 2",
+    "title": "Chuyên viên kinh doanh",
+    "color": "#15803d",
+    "desk": 11,
+    "role": "staff",
+    "enabled": true
    }
   ]
  },
@@ -113,7 +144,7 @@
    "agent_id": "solutions",
    "department": "solutions",
    "status": "qa_review",
-   "task_id": null,
+   "task_id": "T-20261220-002",
    "session_id": null,
    "source": "demo",
    "detail": "Soạn đề xuất giải pháp"
@@ -134,11 +165,11 @@
    "ts": "2026-12-20T10:01:02+07:00",
    "agent_id": "qa",
    "department": "qa",
-   "status": "blocked",
-   "task_id": null,
+   "status": "working",
+   "task_id": "T-20261220-002",
    "session_id": null,
    "source": "demo",
-   "detail": "Đang kiểm tra bản đề xuất"
+   "detail": "Kiểm tra đề xuất giải pháp"
   },
   "finance": {
    "v": 1,
@@ -162,22 +193,22 @@
    "source": "demo",
    "detail": "Truyền thông chờ nội dung"
   },
-  "support": {
+  "customer-success": {
    "v": 1,
    "ts": "2026-12-20T10:01:02+07:00",
-   "agent_id": "support",
-   "department": "support",
+   "agent_id": "customer-success",
+   "department": "customer-success",
    "status": "done",
    "task_id": null,
    "session_id": null,
    "source": "demo",
    "detail": "Chưa có phiếu hỗ trợ"
   },
-  "legal": {
+  "rnd": {
    "v": 1,
    "ts": "2026-12-20T10:01:02+07:00",
-   "agent_id": "legal",
-   "department": "legal",
+   "agent_id": "rnd",
+   "department": "rnd",
    "status": "offline",
    "task_id": null,
    "session_id": null,
@@ -193,6 +224,28 @@
    "task_id": null,
    "session_id": null,
    "source": "demo"
+  },
+  "engineering-2": {
+   "v": 1,
+   "ts": "2026-12-20T10:01:02+07:00",
+   "agent_id": "engineering-2",
+   "department": "engineering",
+   "status": "working",
+   "task_id": null,
+   "session_id": null,
+   "source": "demo",
+   "detail": "Viết kiểm thử bộ tiếp nhận"
+  },
+  "sales-2": {
+   "v": 1,
+   "ts": "2026-12-20T10:01:02+07:00",
+   "agent_id": "sales-2",
+   "department": "sales",
+   "status": "idle",
+   "task_id": null,
+   "session_id": null,
+   "source": "demo",
+   "detail": "Rảnh"
   }
  },
  "goals": [
@@ -245,7 +298,7 @@
     "T-20261220-001"
    ],
    "done_when": "Có file proposal.md đủ 5 mục",
-   "status": "queued",
+   "status": "qa_review",
    "attempts": 0,
    "session_id": null,
    "deliverables": [],
