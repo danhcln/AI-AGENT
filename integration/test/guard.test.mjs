@@ -178,7 +178,7 @@ test('F-01/F-03: danh sách cho phép cho agent công ty', () => {
     'ls -la', 'dir', 'cat a.md', 'type a.md', 'head -n 3 a', 'tail a', 'mkdir out', 'echo hi > out.txt 2>&1', 'python3 tool.py', 'git diff | head -n 5', 'cat a.md\nls']) {
     assert.equal(scBash(c), 'pass', c);
   }
-  for (const c of ['curl https://e.com', 'git push', 'rm file', 'git -C x status', 'npm install foo', 'ls && curl x', 'echo a; wget x', 'node', 'env FOO=1 node a.mjs', 'git checkout .']) {
+  for (const c of ['curl https://e.com', 'git push', 'rm file', 'git -C x checkout .', 'npm install foo', 'ls && curl x', 'echo a; wget x', 'node', 'env FOO=1 node a.mjs', 'git checkout .']) {
     assert.equal(scBash(c), 'ask', c);
   }
 });
@@ -250,4 +250,32 @@ test('F-08: guard tạo dấu vết data/guard-seen/<session_id>, session_id l�
     await decide({ session_id: 'khac', tool_name: 'Read', tool_input: {} }, { env: {}, root: base });
     assert.ok(!existsSync(join(base, 'data', 'guard-seen', 'khac')));
   } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+// ---- L2: refspec git, danh sách cho phép rộng hơn, cd vào chính workspace ----
+test('L2: refspec của git push không bị coi là luồng NTFS, và hỏi duyệt', () => {
+  for (const c of ['git push origin HEAD:refs/heads/ban-thu-nghiem', 'git push origin main:main', 'git push origin HEAD', 'git push origin master', 'git push']) {
+    assert.equal(scBash(c), 'ask', c);
+  }
+  assert.equal(scBash('git diff HEAD:refs/x'), 'pass');
+  assert.equal(scBash('git add e:foo'), 'block', 'ổ đĩa tương đối vẫn chặn');
+  assert.equal(scBash('cat a.txt:evil && cat b/c:evil'), 'block', 'luồng NTFS ngoài git vẫn chặn');
+  assert.equal(cls('Bash', { command: 'git push origin HEAD:refs/heads/x' }, { cwd: WS }), 'ask');
+});
+
+test('L2: lệnh vô hại trong workspace của chính việc được cho qua', () => {
+  for (const c of [`node "${WS}/demo.mjs"`, 'node "demo.mjs"', "node 'sub dir/demo.mjs'", 'node --version', 'node -v', 'npm --version', 'git remote -v',
+    'git branch --show-current', 'git rev-parse HEAD', `git -C "${WS}" status`, 'git -C sub log', 'echo $?', 'node a.mjs; echo $?',
+    `cd "${WS}" && node a.mjs`, `cd '${WS}' && ls`, `cd /d "${WS}" && dir`, 'cd . && ls']) {
+    assert.equal(scBash(c), 'pass', c);
+  }
+});
+
+test('L2: cd sang nơi khác, git -C ra ngoài, $VAR vẫn bị chặn (F-01 giữ nguyên)', () => {
+  for (const c of ['cd "/proj/root" && ls', 'cd /proj/root/workspace/g2 && ls', 'cd .. && ls', 'cd ~', 'cd', 'cd $COMPANY_ROOT && cp a b',
+    `cd "${WS}/sub" && ls`, `git -C "/proj/root/backend" status`, 'git -C .. status', 'git -C $HOME status', 'echo $HOME', 'echo $(pwd)', 'node -e 1']) {
+    assert.equal(scBash(c), 'block', c);
+  }
+  assert.equal(scBash('git remote add x y'), 'ask');
+  assert.equal(scBash('git branch -D x'), 'ask');
 });

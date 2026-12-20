@@ -58,14 +58,18 @@ const explain = (zone, shown, verb = 'ghi') => {
 const BAD_TOKEN = /^[~$%]|\$env:|\$\{|%[^%\s]+%/i;
 
 // Đoạn đường dẫn kết thúc bằng dấu chấm/dấu cách (Windows bỏ đi), tên 8.3 (~1), luồng NTFS (:), và `..` khi `noDotDot`.
-function segmentProblem(low, noDotDot) {
+function segmentProblem(low, noDotDot, allowColon = false) {
   const segs = low.replace(/^[a-z]:(?=\/|$)/, '').split('/');
   for (const seg of segs) {
     if (seg === '' || seg === '.') continue;
     if (seg === '..') { if (noDotDot) return 'có ..'; continue; }
     if (/[. ]$/.test(seg)) return 'đoạn kết thúc bằng dấu chấm hoặc dấu cách';
     if (/~\d/.test(seg)) return 'tên rút gọn 8.3';
-    if (seg.includes(':')) return 'luồng dữ liệu NTFS';
+    if (seg.includes(':')) {
+      // Lệnh git: `HEAD:refs/heads/x` là refspec, không phải luồng NTFS; nhưng `e:foo` (ổ đĩa tương đối) vẫn chặn.
+      if (!allowColon) return 'luồng dữ liệu NTFS';
+      if (/^[a-z]:/.test(seg)) return 'ổ đĩa tương đối';
+    }
   }
   return null;
 }
@@ -88,10 +92,10 @@ function realOf(abs) {
 }
 
 // ctx: { cwdNorm, cwdOrig, region, regionOrig }. -> 'ok' | mã vùng để `explain`.
-function checkPath(p, ctx, { forbidden = [], noDotDot = false } = {}) {
+function checkPath(p, ctx, { forbidden = [], noDotDot = false, allowColon = false } = {}) {
   const low = slashLow(p);
   if (BAD_TOKEN.test(low)) return 'outside';
-  const prob = segmentProblem(low, noDotDot);
+  const prob = segmentProblem(low, noDotDot, allowColon);
   if (prob) return `bad:${prob}`;
   const zone = zoneOf(normPath(p, ctx.cwdNorm), ctx.region, forbidden);
   if (zone !== 'ok') return zone;
@@ -127,17 +131,29 @@ const tokensOf = (command) => command.split(/[\s"'`;|&<>()=,]+/).filter(Boolean)
 
 // Kiểm đường dẫn của lệnh shell. scoped: kiểm mọi lệnh; không: chỉ lệnh có động từ ghi.
 function shellPathViolation(command, ctx, rules, scoped) {
+  const allowColon = /^git(?:\.exe)?\s/i.test(command.trim());
   for (const tok of tokensOf(command)) {
+    if (tok === '$?') continue; // mã thoát của lệnh trước, vô hại
     if (tok.startsWith('-') || tok.includes('://') || /^\/[a-z]$/i.test(tok)) continue;
     const low = slashLow(tok);
     if (low === '/dev/null' || low === 'nul' || low === '/dev/stdout' || low === '/dev/stderr') continue;
     const bad = BAD_TOKEN.test(low);
     const pathLike = bad || low.includes('/') || low.includes('..') || /^[a-z]:/.test(low);
     if (!pathLike) continue;
-    const zone = checkPath(tok, ctx, { noDotDot: scoped });
+    const zone = checkPath(tok, ctx, { noDotDot: scoped, allowColon });
     if (zone !== 'ok') return explain(zone, tok.slice(0, 60));
   }
   return null;
+}
+
+// `cd "<workspace của chính lượt chạy>"` là không làm gì (cwd đã là đó), nên cho qua; đích khác vẫn bị chặn (F-01).
+const CD_RE = /^(?:cd|chdir|set-location|sl)\s+(?:\/d\s+)?(?:-(?:path|literalpath)\s+)?(?:"([^"]*)"|'([^']*)'|([^\s"']+))\s*$/i;
+function isSelfCd(seg, ctx) {
+  const m = CD_RE.exec(seg);
+  if (!m || !ctx.region) return false;
+  const target = m[1] ?? m[2] ?? m[3];
+  if (!target || checkPath(target, ctx, { noDotDot: true }) !== 'ok') return false;
+  return normPath(target, ctx.cwdNorm) === ctx.region;
 }
 
 function classifyShell(command, ctx, rules, taskScoped) {
@@ -145,8 +161,10 @@ function classifyShell(command, ctx, rules, taskScoped) {
   if (!taskScoped) {
     if (rules.writeVerbs.test(command)) {
       if (!ctx.cwdInRegion) return { action: 'block', reason: 'Bị chặn: lệnh ghi khi thư mục làm việc nằm ngoài workspace/' };
-      const bad = shellPathViolation(command, ctx, rules, false);
-      if (bad) return { action: 'block', reason: bad };
+      for (const seg of splitSegments(command)) {
+        const bad = shellPathViolation(seg, ctx, rules, false);
+        if (bad) return { action: 'block', reason: bad };
+      }
     }
     const hit = askRule();
     return hit ? { action: 'ask', reason: hit.reason } : { action: 'pass' };
@@ -155,12 +173,15 @@ function classifyShell(command, ctx, rules, taskScoped) {
   if (rules.scopedBlockAny.test(command)) return { action: 'block', reason: 'Bị chặn: thay thế lệnh (`…`, $(…)) không được phép' };
   const segments = splitSegments(command);
   for (const seg of segments) {
+    if (isSelfCd(seg, ctx)) continue;
     const hit = rules.scopedBlock.find((r) => r.re.test(seg));
     if (hit) return { action: 'block', reason: `Bị chặn: ${hit.reason}` };
   }
-  const bad = shellPathViolation(command, ctx, rules, true);
-  if (bad) return { action: 'block', reason: bad };
-  const allowed = segments.length > 0 && segments.every((seg) => rules.scopedAllow.some((re) => re.test(seg)));
+  for (const seg of segments) {
+    const bad = shellPathViolation(seg, ctx, rules, true);
+    if (bad) return { action: 'block', reason: bad };
+  }
+  const allowed = segments.length > 0 && segments.every((seg) => isSelfCd(seg, ctx) || rules.scopedAllow.some((re) => re.test(seg)));
   if (allowed) return { action: 'pass' };
   const hit = askRule();
   return { action: 'ask', reason: hit ? hit.reason : 'Lệnh ngoài danh sách cho phép của agent' };
