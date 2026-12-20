@@ -177,6 +177,102 @@ test('HTTP: tệp tĩnh office/ và chặn ../', async () => {
   await b.stop();
 });
 
+test('F-02: agentToken chỉ gọi /hook và /api/guard/check, token Chủ tịch gọi mọi route', async () => {
+  const b = await open(setup());
+  await b.start();
+  assert.match(b.agentToken, /^[0-9a-f]{64}$/);
+  assert.notEqual(b.agentToken, b.token);
+  const ag = (path, method = 'GET', body) => http(b, { method, path, token: false, headers: { authorization: `Bearer ${b.agentToken}` }, body });
+  assert.equal((await ag('/api/state')).status, 403);
+  assert.equal((await ag('/api/events')).status, 403);
+  assert.equal((await ag('/api/goals', 'POST', { text: 'x' })).status, 403);
+  assert.equal((await ag('/hook', 'POST', {})).status, 200);
+  const g = await ag('/api/guard/check', 'POST', { session_id: 's1', tool_name: 'Bash', tool_input: { command: 'x' } });
+  assert.equal(g.json.decision, 'deny');
+  assert.equal((await ag(`/api/approvals/${g.json.approval_id}/decision`, 'POST', { decision: 'approve' })).status, 403);
+  assert.equal(b.store.getApproval(g.json.approval_id).status, 'pending');
+  assert.equal((await http(b, { method: 'POST', path: '/hook', body: {} })).status, 200);
+  await b.stop();
+  const s2 = setup();
+  const b2 = await open(s2);
+  assert.notEqual(b2.agentToken, b.agentToken); // đổi mỗi lần khởi động
+  assert.ok(!existsSync(join(s2.dataDir, 'agent-token')));
+});
+
+test('F-09: session_id rỗng bị từ chối, không dùng chéo phiên', async () => {
+  const b = await open(setup());
+  await b.start();
+  const body = { tool_name: 'Bash', tool_input: { command: 'git push' } };
+  assert.equal((await http(b, { method: 'POST', path: '/api/guard/check', body: { ...body, session_id: '' } })).status, 400);
+  const a = (await http(b, { method: 'POST', path: '/api/guard/check', body: { ...body, session_id: 'sA' } })).json;
+  b.store.decideApproval(a.approval_id, 'approve');
+  assert.equal((await http(b, { method: 'POST', path: '/api/guard/check', body: { ...body, session_id: 'sB' } })).json.decision, 'deny');
+  assert.equal(b.store.consumeApproval({ session_id: '', fingerprint: a.approval_id && b.store.getApproval(a.approval_id).action.fingerprint }), null);
+  assert.equal((await http(b, { method: 'POST', path: '/api/guard/check', body: { ...body, session_id: 'sA' } })).json.decision, 'allow');
+  await b.stop();
+});
+
+test('F-10, F-11: JSON không phải object trả 400; tệp tĩnh có CSP và Referrer-Policy', async () => {
+  const b = await open(setup());
+  await b.start();
+  for (const body of ['null', '[]', '5']) {
+    const r = await new Promise((ok, fail) => {
+      const req = request({ host: '127.0.0.1', port: b.port, method: 'POST', path: '/api/goals', headers: { authorization: `Bearer ${b.token}` } }, (res) => { res.resume(); res.on('end', () => ok(res.statusCode)); });
+      req.on('error', fail);
+      req.end(body);
+    });
+    assert.equal(r, 400, body);
+  }
+  const r = await new Promise((ok, fail) => {
+    request({ host: '127.0.0.1', port: b.port, path: '/' }, (res) => { res.resume(); res.on('end', () => ok(res.headers)); }).on('error', fail).end();
+  });
+  assert.equal(r['referrer-policy'], 'no-referrer');
+  assert.match(r['content-security-policy'], /default-src 'self'.*frame-ancestors 'none'/);
+  await b.stop();
+});
+
+test('F-14: tối đa 16 kết nối SSE', async () => {
+  const b = await open(setup());
+  await b.start();
+  const open1 = () => new Promise((ok, fail) => {
+    const req = request({ host: '127.0.0.1', port: b.port, path: `/api/events?token=${b.token}` }, ok);
+    req.on('error', fail);
+    req.end();
+  });
+  const rs = [];
+  for (let i = 0; i < 16; i++) rs.push(await open1());
+  assert.ok(rs.every((r) => r.statusCode === 200));
+  const extra = await open1();
+  assert.equal(extra.statusCode, 503);
+  extra.resume();
+  rs.forEach((r) => r.destroy());
+  await b.stop();
+});
+
+test('khởi động lại: agent có Approval pending hiện waiting_approval, agent khác idle; mapHook nhận getTask', async () => {
+  const s = setup();
+  mkdirSync(join(s.root, 'company'), { recursive: true });
+  writeFileSync(join(s.root, 'company', 'roster.json'), JSON.stringify({
+    company: 'T', agents: [
+      { agent_id: 'ceo', department: 'executive', display_name: 'CEO', desk: 0 },
+      { agent_id: 'engineering', department: 'engineering', display_name: 'KT', desk: 1 },
+    ],
+  }));
+  const b1 = await open(s);
+  b1.store.createApproval({ agent_id: 'engineering', session_id: 's1', tool_name: 'Bash', tool_input: { command: 'git push' } });
+  await b1.stop();
+  let ctx = null;
+  const b2 = await open(s, { mapHook: (p, c) => { ctx = c; return []; } });
+  await b2.start();
+  const st = b2.bus.latestStatuses();
+  assert.equal(st.engineering.status, 'waiting_approval');
+  assert.equal(st.ceo.status, 'idle');
+  await http(b2, { method: 'POST', path: '/hook', body: { session_id: 'x' } });
+  assert.equal(typeof ctx.getTask, 'function');
+  assert.equal(typeof ctx.lookupSession, 'function');
+  await b2.stop();
+});
+
 test('SSE: nhận sự kiện goal/approval/status, gửi lại trạng thái mới nhất', async () => {
   const s = setup();
   const b = await open(s);

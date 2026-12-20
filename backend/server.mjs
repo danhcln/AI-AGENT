@@ -16,6 +16,9 @@ const MIME = {
   '.woff2': 'font/woff2', '.glb': 'model/gltf-binary',
 };
 const MAX_BODY = 1024 * 1024;
+const MAX_SSE_CLIENTS = 16;
+const MAX_SSE_BACKLOG = 1024 * 1024; // byte chưa gửi được: quá ngưỡng thì đóng kết nối chậm
+const CSP = "default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; object-src 'none'; frame-ancestors 'none'";
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -32,13 +35,22 @@ export function createHttpServer({ backend, officeDir, mapHook }) {
 
   const allowedHosts = () => [`127.0.0.1:${backend.port}`, `localhost:${backend.port}`];
 
-  function tokenOk(req, url) {
+  const same = (given, expected) => {
+    if (!expected) return false;
+    const a = Buffer.from(given);
+    const b = Buffer.from(expected);
+    return a.length === b.length && timingSafeEqual(a, b);
+  };
+
+  // Trả 'chairman' (token Chủ tịch), 'agent' (token agent, chỉ /hook và /api/guard/check) hoặc null.
+  function tokenRole(req, url) {
     const h = req.headers.authorization || '';
     const given = h.startsWith('Bearer ') ? h.slice(7).trim() : (url.searchParams.get('token') || '');
-    const a = Buffer.from(given);
-    const b = Buffer.from(backend.token);
-    return a.length === b.length && timingSafeEqual(a, b);
+    if (same(given, backend.token)) return 'chairman';
+    if (same(given, backend.agentToken)) return 'agent';
+    return null;
   }
+  const AGENT_ROUTES = new Set(['POST /hook', 'POST /api/guard/check']);
 
   function sendJson(res, status, body) {
     const text = JSON.stringify(body);
@@ -49,7 +61,8 @@ export function createHttpServer({ backend, officeDir, mapHook }) {
     res.end(text);
   }
 
-  function readJson(req) {
+  // lenient: thân hỏng hoặc không phải object thì trả null thay vì lỗi (dùng cho /hook, luôn trả 200).
+  function readJson(req, { lenient = false } = {}) {
     return new Promise((ok, fail) => {
       let size = 0;
       const chunks = [];
@@ -62,8 +75,12 @@ export function createHttpServer({ backend, officeDir, mapHook }) {
         if (!chunks.length) { ok({}); return; }
         try {
           const v = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          if (v === null || typeof v !== 'object' || Array.isArray(v)) {
+            if (lenient) ok(null); else fail(new HttpError(400, 'Cần một đối tượng JSON'));
+            return;
+          }
           ok(v);
-        } catch { fail(new HttpError(400, 'JSON không hợp lệ')); }
+        } catch { if (lenient) ok(null); else fail(new HttpError(400, 'JSON không hợp lệ')); }
       });
       req.on('error', fail);
     });
@@ -86,24 +103,40 @@ export function createHttpServer({ backend, officeDir, mapHook }) {
     res.writeHead(200, {
       'content-type': MIME[extname(real).toLowerCase()] || 'application/octet-stream',
       'content-length': st.size, 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff',
+      'referrer-policy': 'no-referrer',
+      'content-security-policy': CSP,
     });
     if (req.method === 'HEAD') { res.end(); return; }
     createReadStream(real).pipe(res);
   }
 
   function openSse(req, res) {
+    if (sseClients.size >= MAX_SSE_CLIENTS) throw new HttpError(503, 'Quá nhiều kết nối SSE');
     res.writeHead(200, {
       'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform',
       connection: 'keep-alive', 'x-content-type-options': 'nosniff',
     });
-    const send = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
-    res.write(': ok\n\n');
-    for (const ev of Object.values(bus.latestStatuses())) send('status', ev);
-    const off = bus.subscribe(({ type, payload }) => send(type, payload));
-    const beat = setInterval(() => res.write(': ping\n\n'), 15000);
-    beat.unref();
-    const client = { res, close: () => { clearInterval(beat); off(); sseClients.delete(client); } };
+    let off = () => {};
+    let beat = null;
+    const client = {
+      res,
+      close() {
+        if (beat) clearInterval(beat);
+        off();
+        sseClients.delete(client);
+      },
+    };
     sseClients.add(client);
+    const write = (text) => {
+      if (res.writableLength > MAX_SSE_BACKLOG) { client.close(); res.destroy(); return; }
+      res.write(text);
+    };
+    const send = (type, data) => write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
+    write(': ok\n\n');
+    for (const ev of Object.values(bus.latestStatuses())) send('status', ev);
+    off = bus.subscribe(({ type, payload }) => send(type, payload));
+    beat = setInterval(() => write(': ping\n\n'), 15000);
+    beat.unref();
     req.on('close', client.close);
   }
 
@@ -112,7 +145,9 @@ export function createHttpServer({ backend, officeDir, mapHook }) {
     const m = req.method;
     if (!pathname.startsWith('/api/') && pathname !== '/hook') return serveStatic(req, res, pathname);
     if (pathname === '/api/health' && m === 'GET') return sendJson(res, 200, { ok: true });
-    if (!tokenOk(req, url)) throw new HttpError(401, 'Thiếu hoặc sai token');
+    const role = tokenRole(req, url);
+    if (!role) throw new HttpError(401, 'Thiếu hoặc sai token');
+    if (role === 'agent' && !AGENT_ROUTES.has(`${m} ${pathname}`)) throw new HttpError(403, 'Token agent không được gọi route này');
 
     if (pathname === '/api/roster' && m === 'GET') return sendJson(res, 200, store.getRoster());
     if (pathname === '/api/state' && m === 'GET') {
@@ -142,7 +177,7 @@ export function createHttpServer({ backend, officeDir, mapHook }) {
     }
     if (pathname === '/api/guard/check' && m === 'POST') {
       const b = await readJson(req);
-      if (typeof b.session_id !== 'string' || typeof b.tool_name !== 'string' || !b.tool_name) {
+      if (typeof b.session_id !== 'string' || !b.session_id.trim() || typeof b.tool_name !== 'string' || !b.tool_name) {
         throw new HttpError(400, 'Thiếu session_id hoặc tool_name');
       }
       const input = b.tool_input && typeof b.tool_input === 'object' ? b.tool_input : {};
@@ -158,10 +193,10 @@ export function createHttpServer({ backend, officeDir, mapHook }) {
     }
     if (pathname === '/api/events' && m === 'GET') return openSse(req, res);
     if (pathname === '/hook' && m === 'POST') {
-      const payload = await readJson(req);
+      const payload = await readJson(req, { lenient: true });
       try {
-        if (mapHook) {
-          const events = mapHook(payload, { lookupSession: store.lookupSession });
+        if (mapHook && payload) {
+          const events = mapHook(payload, { lookupSession: store.lookupSession, getTask: store.getTask });
           for (const ev of events || []) {
             try { bus.publish('status', ev); } catch (e) { console.error('Hook: sự kiện sai schema:', e.message); }
           }
