@@ -137,3 +137,31 @@ test('chạy như tiến trình hook thật: stdin JSON → stdout JSON, thoát 
     assert.equal(JSON.parse(junk.stdout).hookSpecificOutput.permissionDecision, 'deny');
   } finally { await s.done(); }
 });
+
+test('agent công ty (COMPANY_TASK_ID): chỉ ghi trong cwd của lượt chạy', () => {
+  const ws = '/proj/root/workspace/g1';
+  const c = (tool, input) => classify({ tool_name: tool, tool_input: input, cwd: ws }, { root: ROOT, taskScoped: true }).action;
+  assert.equal(c('Write', { file_path: 'a.txt' }), 'pass');
+  assert.equal(c('Write', { file_path: `${ws}/sub/a.txt` }), 'pass');
+  assert.equal(c('Edit', { file_path: '..\\g2\\a.txt' }), 'block');
+  assert.equal(c('Write', { file_path: '/proj/root/backend/x.mjs' }), 'block');
+  assert.equal(c('Write', { file_path: '../../docs/x.md' }), 'block');
+  assert.equal(c('Write', { file_path: 'data/x' }), 'pass', 'data/ tương đối trong workspace là thư mục của chính mục tiêu');
+  assert.equal(c('Bash', { command: 'echo x > ../../backend/x' }), 'block');
+  assert.equal(c('Bash', { command: 'echo x > out.txt' }), 'pass');
+  assert.equal(c('Bash', { command: 'git push' }), 'ask');
+  // cwd thiếu hoặc nằm ngoài workspace hợp lệ → chặn ghi
+  const bad = (cwd) => classify({ tool_name: 'Write', tool_input: { file_path: 'a' }, cwd }, { root: ROOT, taskScoped: true }).action;
+  assert.equal(bad(undefined), 'block');
+  assert.equal(bad('/proj/root/backend'), 'block');
+  assert.equal(bad('/etc'), 'block');
+  // không có COMPANY_TASK_ID: cho ghi mã nguồn trong thư mục gốc như trước
+  assert.equal(cls('Write', { file_path: 'backend/x.mjs' }), 'pass');
+});
+
+test('decide: COMPANY_TASK_ID bật chế độ workspace', async () => {
+  const env = { COMPANY_TOKEN: 't', COMPANY_PORT: '1', COMPANY_TASK_ID: 'T-1', COMPANY_ROOT: ROOT };
+  const r = await decide({ tool_name: 'Write', tool_input: { file_path: '../../backend/x' }, cwd: `${ROOT}/workspace/g1` }, { env });
+  assert.equal(r.hookSpecificOutput.permissionDecision, 'deny');
+  assert.equal(await decide({ tool_name: 'Write', tool_input: { file_path: 'ok.txt' }, cwd: `${ROOT}/workspace/g1` }, { env }), null);
+});

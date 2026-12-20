@@ -15,7 +15,9 @@ test('settings.json: đủ 9 sự kiện, hook http có token, guard cho PreTool
     assert.equal(h.headers.Authorization, 'Bearer $COMPANY_TOKEN');
     assert.deepEqual(h.allowedEnvVars, ['COMPANY_TOKEN']);
   }
-  assert.ok(s.hooks.PreToolUse.some((g) => g.hooks.some((h) => h.type === 'command' && h.command.includes('integration/guard.mjs'))));
-  assert.ok(s.permissions.deny.includes('Write(data/**)') && s.permissions.deny.includes('Edit(.claude/**)'));
+  assert.ok(s.hooks.PreToolUse.some((g) => g.hooks.some((h) => h.type === 'command' && h.command.includes('/integration/guard.mjs'))));
+  assert.deepEqual(s.permissions.deny, ['Write(data/**)', 'Edit(data/**)']);
+  const cmd = s.hooks.PreToolUse.flatMap((g) => g.hooks).find((h) => h.type === 'command').command;
+  assert.equal(cmd, 'node "${COMPANY_ROOT:-$CLAUDE_PROJECT_DIR}/integration/guard.mjs"');
   assert.ok(!JSON.stringify(s).includes('dangerously'));
 });
