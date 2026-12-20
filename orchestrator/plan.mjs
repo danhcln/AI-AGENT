@@ -21,18 +21,33 @@ export function extractJson(text) {
   return { error: 'Không tìm thấy đối tượng JSON hợp lệ trong kết quả' };
 }
 
+// O-1: CEO không được gắn điều kiện "chờ Chủ tịch xác nhận" vào việc; hệ thống tự hỏi khi người làm thực hiện.
+const WAIT_FOR_APPROVAL = [
+  /chờ\s+(?:chủ tịch\s+)?(?:duyệt|phê duyệt|xác nhận|đồng ý)/i,
+  /sau khi\s+(?:được\s+)?(?:chủ tịch\s+)?(?:duyệt|phê duyệt|xác nhận|đồng ý|cho phép)/i,
+  /(?:khi|nếu)\s+(?:có\s+|được\s+)?(?:chủ tịch\s+)(?:duyệt|phê duyệt|xác nhận|đồng ý|cho phép)/i,
+  /(?:wait(?:ing)? for|after|once|upon)\s+(?:the\s+)?(?:chairman'?s?\s+)?(?:approv|confirm)/i,
+];
+export function waitsForApproval(text) {
+  return WAIT_FOR_APPROVAL.some((re) => re.test(String(text ?? '')));
+}
+
 // Trả về { plan, order } hoặc { errors: [...] }. order: các key theo thứ tự tô-pô (phụ thuộc đứng trước).
-export function validatePlan(text, departmentIds) {
+export function validatePlan(text, departmentIds, { maxTasks = 8 } = {}) {
   const { value, error } = extractJson(text);
   if (error) return { errors: [error] };
   const errors = check('plan', value);
   if (errors.length) return { errors };
   const deps = new Set(departmentIds);
   const keys = new Set();
+  if (value.tasks.length > maxTasks) errors.push(`Kế hoạch có ${value.tasks.length} việc, tối đa ${maxTasks}`);
   for (const t of value.tasks) {
     if (keys.has(t.key)) errors.push(`key "${t.key}" bị trùng`);
     keys.add(t.key);
     if (!deps.has(t.department)) errors.push(`Việc "${t.key}": không có phòng ban "${t.department}"`);
+    if (waitsForApproval(t.brief) || waitsForApproval(t.done_when)) {
+      errors.push(`Việc "${t.key}": không được thêm điều kiện chờ Chủ tịch duyệt/xác nhận vào brief hay done_when; giao thẳng hành động, hệ thống tự hỏi Chủ tịch`);
+    }
   }
   for (const t of value.tasks) {
     for (const d of t.depends_on) {

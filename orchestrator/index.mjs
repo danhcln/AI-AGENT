@@ -1,16 +1,22 @@
 // Orchestrator: CEO lập kế hoạch, dispatcher giao việc theo phụ thuộc, runner chạy `claude -p`,
 // xử lý phê duyệt, QA, hạn mức và khởi động lại. Chủ sở hữu: Orchestrator.
 // Giao diện: contracts/interfaces.md mục 2. Mọi thay đổi trạng thái đi qua `store` (backend ghi file).
-import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import { buildArgs, childEnv, resolveCommand, runClaude } from './runner.mjs';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { buildArgs, childEnv, cmdlineLength, killTree, MAX_CMDLINE, resolveCommand, runClaude } from './runner.mjs';
 import { parseQa, validatePlan } from './plan.mjs';
 import { CANNOT_FINISH, ceoFixPrompt, ceoPrompt, qaPrompt, resumePrompt, workerPrompt } from './prompts.mjs';
 
 export { isRateLimit, parseResetAt, detectRateLimit } from './rate-limit.mjs';
 
 export const HOOK_MISSING = 'hook không chạy, dừng để an toàn';
+export const GUARD_MISSING = 'guard không chạy';
+export const TAMPERED = 'Tệp bảo vệ bị thay đổi, cần Chủ tịch kiểm tra';
+export const DAILY_BUDGET = 'Đạt ngân sách lượt chạy trong ngày';
+// F-01 tầng hai: các tệp bảo vệ, so sha256 trước mỗi lượt chạy.
+export const PROTECTED_FILES = [['integration', 'guard.mjs'], ['integration', 'risky-actions.json'], ['.claude', 'settings.json']];
+const ORPHAN_MAX_AGE_MS = 3 * 60 * 60 * 1000; // pid cũ hơn thì không dừng (tránh dừng nhầm tiến trình khác dùng lại pid)
 const TERMINAL = new Set(['done', 'failed', 'cancelled']);
 const RL_QA = 'Chạm giới hạn hạn mức khi chấm QA; sẽ chấm lại';
 const CHAIRMAN = 'chu-tich';
@@ -28,7 +34,14 @@ export function defaultConfig() {
     claudeBin: process.env.CLAUDE_BIN || 'claude',
     ceoAgent: 'ceo',
     qaAgent: 'qa',
-    keepEnv: [], // biến CLAUDE*/ANTHROPIC* được giữ cho tiến trình con (mặc định bỏ hết)
+    keepEnv: [], // tên biến môi trường giữ thêm cho tiến trình con, ngoài danh sách cho phép (F-06)
+    promptVia: 'stdin', // F-07: 'stdin' (mặc định) hoặc 'arg' (dòng lệnh quá 30 000 ký tự thì tự chuyển sang stdin)
+    requireGuardMarker: true, // F-08: lượt chạy có dùng công cụ phải có data/guard-seen/<session_id>
+    // Hạn mức gói Pro
+    qaModelFor: { engineering: 'sonnet', solutions: 'sonnet', default: 'haiku' },
+    maxTasksPerGoal: 5,
+    maxRunsPerDay: 40,
+    dataDir: null, // mặc định <root>/data
     requireHooks: true, // lượt chạy không có sự kiện hook nào của session đó thì coi là thất bại
     minuteMs: 60_000, // độ dài một "phút" của max_minutes; kiểm thử đặt nhỏ
     platform: process.platform,
@@ -60,6 +73,8 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
   root = resolve(root); // đường dẫn tuyệt đối cho --settings và COMPANY_ROOT
   const cfg = { ...defaultConfig(), ...config };
   cfg.maxParallel = Math.max(1, Math.floor(Number(cfg.maxParallel) || 1));
+  const dataDir = resolve(cfg.dataDir ?? join(root, 'data'));
+  const stateFile = join(dataDir, 'orchestrator', 'state.json');
   const log = (...a) => cfg.logger?.log?.('[orchestrator]', ...a);
   const warn = (...a) => (cfg.logger?.error ?? cfg.logger?.log)?.call(cfg.logger, '[orchestrator]', ...a);
 
@@ -74,6 +89,49 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
   let timer = null;
   let scheduled = false;
   let command = null;
+  let protectedHashes = null; // sha256 lúc khởi động
+  let tampered = false;
+  let budgetNotifiedDay = null;
+
+  // ---------- trạng thái riêng của orchestrator: data/orchestrator/state.json ----------
+  // { day: 'YYYY-MM-DD', runs: <số lượt trong ngày>, pids: { <key>: { pid, started } } }
+  const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  function loadState() {
+    try {
+      const v = JSON.parse(readFileSync(stateFile, 'utf8'));
+      return { day: v.day ?? localDay(), runs: Number(v.runs) || 0, pids: v.pids && typeof v.pids === 'object' ? v.pids : {} };
+    } catch { return { day: localDay(), runs: 0, pids: {} }; }
+  }
+  let state = loadState();
+  function saveState() {
+    try {
+      mkdirSync(dirname(stateFile), { recursive: true });
+      const tmp = `${stateFile}.${process.pid}.tmp`;
+      writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`);
+      renameSync(tmp, stateFile);
+    } catch (e) { warn('Không ghi được trạng thái orchestrator:', e.message); }
+  }
+  function runsToday() {
+    if (state.day !== localDay()) { state.day = localDay(); state.runs = 0; saveState(); }
+    return state.runs;
+  }
+
+  // ---------- tệp bảo vệ (F-01 tầng hai) ----------
+  function hashProtected() {
+    return PROTECTED_FILES.map((parts) => {
+      try { return createHash('sha256').update(readFileSync(join(root, ...parts))).digest('hex'); } catch { return 'missing'; }
+    }).join(',');
+  }
+  function protectedOk() {
+    if (tampered) return false;
+    if (protectedHashes === null || hashProtected() === protectedHashes) return true;
+    tampered = true;
+    warn(TAMPERED);
+    emit({ ...ceoInfo(), status: 'error', detail: TAMPERED });
+    return false;
+  }
+  const markerExists = (...ids) => ids.some((id) => id && existsSync(join(dataDir, 'guard-seen', id)));
+  const guardRan = (res, ...ids) => !cfg.requireGuardMarker || !(res.toolUses > 0) || markerExists(...ids);
 
   // ---------- tiện ích ----------
   const departments = () => store.listDepartments();
@@ -117,9 +175,18 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
     let run;
     try {
       command ??= resolveCommand(cfg.claudeBin, cfg.platform);
+      const base = { prompt, dept, sessionId, resume, settingsFile: join(root, '.claude', 'settings.json'), root };
+      let promptVia = cfg.promptVia === 'arg' ? 'arg' : 'stdin';
+      let args = buildArgs({ ...base, promptVia });
+      if (promptVia === 'arg' && cmdlineLength([...command, ...args]) > MAX_CMDLINE) {
+        log(`Dòng lệnh quá ${MAX_CMDLINE} ký tự, chuyển prompt sang stdin (${key})`);
+        promptVia = 'stdin';
+        args = buildArgs({ ...base, promptVia });
+      }
       run = runClaude({
         command,
-        args: buildArgs({ prompt, dept, sessionId, resume, settingsFile: join(root, '.claude', 'settings.json') }),
+        args,
+        input: promptVia === 'stdin' ? prompt : null,
         cwd,
         env: childEnv(process.env, {
           COMPANY_TOKEN: token, COMPANY_PORT: String(port), COMPANY_TASK_ID: taskId ?? '', COMPANY_ROOT: root,
@@ -133,8 +200,13 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
     }
     const entry = { kind, run };
     active.set(key, entry);
+    runsToday();
+    state.runs++;
+    if (run.child?.pid) state.pids[key] = { pid: run.child.pid, started: new Date().toISOString() };
+    saveState();
     run.then((res) => {
       if (active.get(key) === entry) active.delete(key);
+      if (state.pids[key]?.pid === run.child?.pid) { delete state.pids[key]; saveState(); }
       if (stopped) return;
       try { onDone(res); } catch (e) { warn(`Lỗi xử lý kết quả ${key}:`, e.stack || e.message); }
       schedule();
@@ -155,8 +227,9 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
     store.registerSession(sessionId, { agent_id: d.agent, department: d.id, task_id: null });
     emit({ agent_id: d.agent, department: d.id, status: 'working', session_id: sessionId, detail: `Lập kế hoạch ${goal.id}` });
     startRun({
-      key: `goal:${goal.id}`, kind: 'plan', dept: d, prompt: ceoPrompt(goal, departments()), sessionId,
-      cwd: workspace(goal.id), onDone: (res) => onPlanDone(goal.id, d, res, sessionId, 0),
+      key: `goal:${goal.id}`, kind: 'plan', dept: d, prompt: ceoPrompt(goal, departments(), { maxTasks: cfg.maxTasksPerGoal }),
+      sessionId, cwd: workspace(goal.id), taskId: `plan:${goal.id}`, // F-05: guard biết đây là lượt của công ty
+      onDone: (res) => onPlanDone(goal.id, d, res, sessionId, 0),
     });
   }
 
@@ -173,15 +246,17 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
       return; // goal vẫn `planning`, tick sẽ chạy lại sau khi hết tạm dừng
     }
     if (!res.timedOut && !hooksRan(sessionId, res.sessionId)) { failGoal(goalId, `CEO: ${HOOK_MISSING}`); return; }
+    if (!guardRan(res, sessionId, res.sessionId)) { failGoal(goalId, `CEO: ${GUARD_MISSING}`); return; }
     if (!res.ok) { failGoal(goalId, `CEO lỗi: ${describe(res, d)}`); return; }
-    const v = validatePlan(res.resultText, departments().map((x) => x.id));
+    const v = validatePlan(res.resultText, departments().map((x) => x.id), { maxTasks: cfg.maxTasksPerGoal });
     if (v.errors) {
       if (round >= 1) { failGoal(goalId, `Kế hoạch vẫn sai sau khi nhắc sửa: ${v.errors.join('; ')}`); return; }
+      if (!protectedOk()) return; // goal giữ `planning`, chạy lại sau khi Chủ tịch kiểm tra và khởi động lại
       log(`Kế hoạch ${goalId} sai, nhắc CEO sửa một lần:`, v.errors.join('; '));
       emit({ agent_id: d.agent, department: d.id, status: 'working', session_id: sid, detail: `Sửa kế hoạch ${goalId}` });
       startRun({
         key: `goal:${goalId}`, kind: 'plan', dept: d, prompt: ceoFixPrompt(v.errors), resume: sid,
-        cwd: workspace(goalId), onDone: (r2) => onPlanDone(goalId, d, r2, sid, 1),
+        cwd: workspace(goalId), taskId: `plan:${goalId}`, onDone: (r2) => onPlanDone(goalId, d, r2, sid, 1),
       });
       return;
     }
@@ -269,6 +344,7 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
       failTask(t, HOOK_MISSING, { deliverables });
       return;
     }
+    if (!guardRan(res, sid, res.sessionId)) { failTask(t, GUARD_MISSING, { deliverables }); return; }
     if (!res.ok) { failTask(t, describe(res, d), { deliverables }); return; }
     if (resumeApproval?.status === 'rejected' && String(res.resultText).includes(CANNOT_FINISH)) {
       failTask(t, `Không thể hoàn thành khi hành động bị từ chối: ${cut(res.resultText, 500)}`, { deliverables });
@@ -300,11 +376,13 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
     const cwd = workspace(task.goal_id);
     if (task.error === RL_QA) store.updateTask(task.id, { error: null });
     const sessionId = randomUUID();
+    const model = cfg.qaModelFor?.[task.department] ?? cfg.qaModelFor?.default ?? qd.model;
+    const qdRun = { ...qd, model };
     store.registerSession(sessionId, { agent_id: qd.agent, department: qd.id, task_id: task.id });
     emit({ agent_id: qd.agent, department: qd.id, status: 'working', task_id: task.id, session_id: sessionId,
       detail: `Chấm ${task.id}: ${task.title}`, link: { kind: 'report', from: task.agent, to: qd.agent } });
     startRun({
-      key: `task:${task.id}`, kind: 'qa', dept: qd, sessionId, cwd, taskId: task.id,
+      key: `task:${task.id}`, kind: 'qa', dept: qdRun, sessionId, cwd, taskId: task.id,
       prompt: qaPrompt({ task, dept: wd, files: listFiles(cwd), cwd }),
       onDone: (res) => onQaDone(task.id, qd, res, sessionId),
     });
@@ -315,6 +393,7 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
     if (t.status !== 'qa_review') return;
     if (res.rateLimit) { rateLimited(t, res.rateLimit, true); return; }
     if (!res.timedOut && !hooksRan(sessionId, res.sessionId)) { failTask(t, `QA: ${HOOK_MISSING}`); return; }
+    if (!guardRan(res, sessionId, res.sessionId)) { failTask(t, `QA: ${GUARD_MISSING}`); return; }
     const parsed = res.ok ? parseQa(res.resultText) : { error: describe(res, qd) };
     if (parsed.error) {
       const n = (qaRetries.get(id) ?? 0) + 1;
@@ -439,6 +518,18 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
     }
     if (pauseUntil > now) { armTimer(pauseUntil - now); return; } // không giao việc mới khi đang tạm dừng
     planPauseUntil = 0;
+    if (!protectedOk()) return; // tệp bảo vệ bị đổi: dừng hàng đợi
+    if (runsToday() >= cfg.maxRunsPerDay) {
+      if (budgetNotifiedDay !== state.day) {
+        budgetNotifiedDay = state.day;
+        warn(`${DAILY_BUDGET} (${cfg.maxRunsPerDay})`);
+        emit({ ...ceoInfo(), status: 'rate_limited', detail: `${DAILY_BUDGET} (${cfg.maxRunsPerDay} lượt)` });
+      }
+      const midnight = new Date();
+      midnight.setHours(24, 0, 5, 0);
+      armTimer(midnight.getTime() - now);
+      return;
+    }
 
     // 2. Hủy việc có phụ thuộc thất bại, kết thúc mục tiêu đã xong.
     const goals = store.listGoals();
@@ -483,6 +574,19 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
     async start() {
       if (!stopped) return;
       stopped = false;
+      protectedHashes = hashProtected();
+      tampered = false;
+      // Tiến trình claude mồ côi từ lần chạy trước (máy chủ bị tắt khi đang chạy): dừng trước khi xếp lại hàng đợi.
+      state = loadState();
+      for (const [key, rec] of Object.entries(state.pids)) {
+        const age = Date.now() - (Date.parse(rec?.started ?? '') || 0);
+        if (rec?.pid && age < ORPHAN_MAX_AGE_MS) {
+          log(`Khởi động lại: dừng tiến trình mồ côi ${rec.pid} (${key})`);
+          killTree({ pid: rec.pid }, cfg.platform);
+        }
+      }
+      state.pids = {};
+      saveState();
       // Khởi động lại: việc đang chạy dở (không còn tiến trình) đưa về hàng đợi; rate_limited giữ nguyên.
       for (const t of store.listTasks({ status: 'running' })) {
         const n = store.updateTask(t.id, { status: 'queued' });
@@ -507,6 +611,6 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
       await Promise.allSettled(runs);
     },
     // Cho kiểm thử và chẩn đoán.
-    _state: () => ({ active: [...active.keys()], planPauseUntil }),
+    _state: () => ({ active: [...active.keys()], planPauseUntil, tampered, runs: state.runs }),
   };
 }

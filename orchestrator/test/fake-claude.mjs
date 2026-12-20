@@ -3,7 +3,9 @@
 // FAKE_CLAUDE_LOG: file JSONL ghi mỗi lần gọi (tham số, pid, session, quyết định guard).
 // Một bước: { result, isError, exit, noResult, sessionId: "new", rateLimit: "<chữ>", rateEvent: {...},
 //             hang: true, writeFiles: { "<đường dẫn>": "<nội dung>" }, guard: { tool_name, tool_input },
-//             delayMs, stderr, noHook: true }
+//             delayMs, stderr, noHook: true, noGuard: true, noTools: true }
+// Prompt đọc từ stdin khi `-p` không kèm giá trị (F-07). Mặc định giả lập ghi dấu vết guard
+// <COMPANY_ROOT>/data/guard-seen/<session_id> (như integration/guard.mjs) và in một khối tool_use.
 // Mặc định giả lập gửi POST /hook (UserPromptSubmit) như hook http của .claude/settings.json; noHook: true để thử thiếu hook.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -53,14 +55,26 @@ function post(path, body) {
 
 const entry = {
   agent, n: previous, args: argv, pid: process.pid, session_id: sessionId, resume, cwd: process.cwd(),
-  task_id: process.env.COMPANY_TASK_ID ?? null, company_root: process.env.COMPANY_ROOT ?? null,
-  leaked_env: Object.keys(process.env).filter((k) => /^(CLAUDE|ANTHROPIC)/i.test(k)), has_token: Boolean(process.env.COMPANY_TOKEN), prompt: opt('-p'),
+  task_id: process.env.COMPANY_TASK_ID ?? null, env_keys: Object.keys(process.env).sort(), company_root: process.env.COMPANY_ROOT ?? null,
+  leaked_env: Object.keys(process.env).filter((k) => /^(CLAUDE|ANTHROPIC|GITHUB_TOKEN|AWS_|NPM_TOKEN)/i.test(k)), has_token: Boolean(process.env.COMPANY_TOKEN),
+  token: process.env.COMPANY_TOKEN ?? null, prompt: promptArg(),
 };
+
+function promptArg() {
+  const v = opt('-p');
+  if (v !== null && !v.startsWith('--')) return v;
+  try { return readFileSync(0, 'utf8'); } catch { return ''; }
+}
 
 let grandchild = null;
 if (step.hang) {
   grandchild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
   entry.grandchild_pid = grandchild.pid;
+}
+if (!step.noGuard && process.env.COMPANY_ROOT && process.env.COMPANY_TOKEN) {
+  const dir = join(process.env.COMPANY_ROOT, 'data', 'guard-seen');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, sessionId), '');
 }
 if (!step.noHook) {
   entry.hook = await post('/hook', { hook_event_name: 'UserPromptSubmit', session_id: sessionId, cwd: process.cwd(), prompt: 'x' });
@@ -89,6 +103,9 @@ if (step.hang) {
     process.exit(step.exit ?? 1);
   }
   const text = typeof step.result === 'string' ? step.result : JSON.stringify(step.result ?? 'ok');
+  if (!step.noTools) {
+    out({ type: 'assistant', session_id: sessionId, message: { content: [{ type: 'tool_use', id: 't1', name: 'Read', input: {} }] } });
+  }
   out({ type: 'assistant', session_id: sessionId, message: { content: [{ type: 'text', text }] } });
   if (!step.noResult) {
     out({ type: 'result', subtype: step.isError ? 'error_during_execution' : 'success', is_error: Boolean(step.isError),
