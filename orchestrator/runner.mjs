@@ -65,15 +65,36 @@ export function resolveCommand(claudeBin, platform = process.platform) {
 }
 
 // Các cờ theo contracts/interfaces.md mục 2. `resume` thay cho `--session-id`.
+export const MAX_CMDLINE = 30_000; // giới hạn CreateProcess là 32 767 ký tự; chừa chỗ cho đường dẫn node/cli
+
+// Dạng đường dẫn tuyệt đối trong quy tắc quyền của Claude Code: E:\AI_AGENT -> //e/AI_AGENT, /home/x -> //home/x.
+export function permissionRoot(root) {
+  const s = String(root).replace(/\\/g, '/');
+  const m = s.match(/^([A-Za-z]):\/?(.*)$/);
+  const body = m ? `${m[1].toLowerCase()}/${m[2]}` : s.replace(/^\/+/, '');
+  return `//${body.replace(/\/+$/, '')}`;
+}
+
+// Quy tắc chặn tuyệt đối thêm cho mọi phòng (O-6, F-13): không đụng data/, không gọi agent con.
+export function extraDeny(root) {
+  if (!root) return ['Agent', 'Task'];
+  const d = `${permissionRoot(root)}/data/**`;
+  return [`Write(${d})`, `Edit(${d})`, `Read(${d})`, 'Agent', 'Task'];
+}
+
 // settingsFile: đường dẫn tuyệt đối <COMPANY_ROOT>/.claude/settings.json. Theo interfaces.md mục 2 (chốt sau L0):
 // `--setting-sources project --settings <file> --strict-mcp-config` (không nạp connector MCP vào agent).
-export function buildArgs({ prompt, dept, sessionId, resume, settingsFile = null }) {
-  const args = ['-p', prompt, '--agent', dept.agent, '--model', dept.model, '--max-turns', String(dept.max_turns),
-    '--output-format', 'stream-json', '--verbose'];
+// promptVia 'stdin' (mặc định, F-07): `-p` không kèm prompt, prompt ghi vào stdin. 'arg': prompt là đối số sau `-p`.
+export function buildArgs({ prompt, dept, sessionId, resume, settingsFile = null, root = null, promptVia = 'stdin' }) {
+  const args = ['-p'];
+  if (promptVia === 'arg') args.push(prompt);
+  args.push('--agent', dept.agent, '--model', dept.model, '--max-turns', String(dept.max_turns),
+    '--output-format', 'stream-json', '--verbose');
   if (resume) args.push('--resume', resume);
   else args.push('--session-id', sessionId);
   if (dept.tools?.length) args.push('--allowedTools', dept.tools.join(','));
-  if (dept.deny?.length) args.push('--disallowedTools', dept.deny.join(','));
+  const deny = [...new Set([...(dept.deny ?? []), ...extraDeny(root)])];
+  if (deny.length) args.push('--disallowedTools', deny.join(','));
   if (settingsFile) args.push('--setting-sources', 'project', '--settings', settingsFile, '--strict-mcp-config');
   for (const a of args) {
     if (FORBIDDEN_FLAGS.includes(a)) throw new Error(`Cờ bị cấm: ${a}`);
@@ -81,13 +102,23 @@ export function buildArgs({ prompt, dept, sessionId, resume, settingsFile = null
   return args;
 }
 
-// Môi trường tiến trình con: bỏ mọi biến CLAUDE* / ANTHROPIC* (không lộ phiên cha, không dùng nhầm API key),
-// rồi thêm biến COMPANY_*. `keep`: tên biến được giữ lại nếu L1 thấy cần (mặc định không giữ gì).
-export function childEnv(base, extra, keep = []) {
+// Độ dài dòng lệnh Windows ước tính (mỗi đối số trong ngoặc kép, cách nhau một dấu cách).
+export function cmdlineLength(parts) {
+  return parts.reduce((n, a) => n + String(a).length + 3, 0);
+}
+
+// Môi trường tiến trình con theo DANH SÁCH CHO PHÉP (F-06, docs/security-review.md), rồi thêm biến COMPANY_*.
+// Mọi biến khác (GITHUB_TOKEN, AWS_*, CLAUDE*, ANTHROPIC*...) bị bỏ. `keep`: tên biến được giữ thêm (lối thoát cho L2).
+export const ENV_ALLOW_WIN = ['PATH', 'PATHEXT', 'SystemRoot', 'SystemDrive', 'windir', 'ComSpec', 'TEMP', 'TMP',
+  'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA', 'ProgramData', 'ProgramFiles', 'ProgramFiles(x86)',
+  'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'OS', 'LANG'];
+export const ENV_ALLOW_POSIX = [...ENV_ALLOW_WIN, 'HOME', 'USER', 'SHELL', 'TMPDIR'];
+
+export function childEnv(base, extra, keep = [], platform = process.platform) {
+  const allow = new Set([...(platform === 'win32' ? ENV_ALLOW_WIN : ENV_ALLOW_POSIX), ...keep].map((k) => k.toUpperCase()));
   const env = {};
   for (const [k, v] of Object.entries(base)) {
-    if (/^(CLAUDE|ANTHROPIC)/i.test(k) && !keep.includes(k)) continue;
-    env[k] = v;
+    if (allow.has(k.toUpperCase()) && v !== undefined) env[k] = v; // Windows: tên biến không phân biệt hoa thường
   }
   return { ...env, ...extra };
 }
@@ -112,16 +143,19 @@ function textOfAssistant(ev) {
 }
 
 // Chạy một lượt. Trả về Promise kết quả; `.child` và `.kill()` gắn trên đối tượng trả về.
-// Kết quả: { ok, exitCode, signal, timedOut, killed, sessionId, resultText, isError, rateLimit, stderr, events }
-export function runClaude({ command, args, cwd, env, timeoutMs, platform = process.platform, now = () => Date.now() }) {
+// Kết quả: { ok, exitCode, signal, timedOut, killed, sessionId, resultText, isError, rateLimit, stderr, events, toolUses }
+// input: chữ ghi vào stdin rồi đóng (prompt khi promptVia 'stdin'); không có thì đóng stdin ngay.
+export function runClaude({ command, args, cwd, env, timeoutMs, input = null, platform = process.platform, now = () => Date.now() }) {
   const [cmd, ...pre] = command;
   const isWin = platform === 'win32';
   const child = spawn(cmd, [...pre, ...args], {
-    cwd, env, shell: false, windowsHide: true, detached: !isWin, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd, env, shell: false, windowsHide: true, detached: !isWin, stdio: ['pipe', 'pipe', 'pipe'],
   });
+  child.stdin?.on('error', () => { /* tiến trình con thoát trước khi đọc hết stdin */ });
+  child.stdin?.end(input ?? undefined, 'utf8');
   const state = {
     sessionId: null, resultText: null, isError: false, lastAssistant: '', rateEvent: null,
-    stderr: '', events: 0, timedOut: false, killed: false,
+    stderr: '', events: 0, timedOut: false, killed: false, toolUses: 0,
   };
   let buf = '';
   const onLine = (line) => {
@@ -132,6 +166,8 @@ export function runClaude({ command, args, cwd, env, timeoutMs, platform = proce
     state.events++;
     if (typeof ev.session_id === 'string' && ev.session_id) state.sessionId = ev.session_id;
     if (ev.type === 'assistant') {
+      const c = ev?.message?.content;
+      if (Array.isArray(c)) state.toolUses += c.filter((x) => x?.type === 'tool_use').length;
       const tx = textOfAssistant(ev);
       if (tx) state.lastAssistant = tx;
     } else if (ev.type === 'result') {
@@ -179,6 +215,7 @@ export function runClaude({ command, args, cwd, env, timeoutMs, platform = proce
         sessionId: state.sessionId, resultText, isError: state.isError,
         rateLimit: state.timedOut || state.killed ? null : rateLimit,
         stderr: spawnError ? `${spawnError.message}\n${state.stderr}` : state.stderr, events: state.events,
+        toolUses: state.toolUses, pid: child.pid ?? null,
       });
     });
   });

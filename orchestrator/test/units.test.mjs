@@ -4,8 +4,12 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { detectRateLimit, isRateLimit, parseResetAt, DEFAULT_PAUSE_MS } from '../rate-limit.mjs';
-import { extractJson, parseQa, validatePlan } from '../plan.mjs';
-import { buildArgs, childEnv, parseCommand, resolveCommand, resolveWindowsClaude, scriptFromCmdShim } from '../runner.mjs';
+import { extractJson, parseQa, validatePlan, waitsForApproval } from '../plan.mjs';
+import { fileList, workerPrompt } from '../prompts.mjs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildArgs, childEnv, cmdlineLength, permissionRoot, parseCommand, resolveCommand, resolveWindowsClaude, scriptFromCmdShim } from '../runner.mjs';
 
 const DEPS = ['rnd', 'sales', 'engineering'];
 const t = (key, department, depends_on = []) => ({ key, title: key, department, brief: 'b', done_when: 'd', depends_on });
@@ -60,11 +64,15 @@ test('extractJson / validatePlan / parseQa', () => {
 
 test('buildArgs: cờ đúng hợp đồng, không có cờ bị cấm', () => {
   const dept = { agent: 'rnd', model: 'sonnet', max_turns: 5, tools: ['Read', 'Bash(git log:*)'], deny: [] };
-  const a = buildArgs({ prompt: 'p', dept, sessionId: 'S', settingsFile: 'X/settings.json' });
+  const a = buildArgs({ prompt: 'p', dept, sessionId: 'S', settingsFile: 'X/settings.json', promptVia: 'arg' });
   assert.deepEqual(a.slice(0, 2), ['-p', 'p']);
+  const st = buildArgs({ prompt: 'p', dept, sessionId: 'S', root: 'E:\\AI_AGENT' });
+  assert.deepEqual(st.slice(0, 2), ['-p', '--agent']); // mặc định prompt qua stdin
+  assert.equal(st[st.indexOf('--disallowedTools') + 1],
+    'Write(//e/AI_AGENT/data/**),Edit(//e/AI_AGENT/data/**),Read(//e/AI_AGENT/data/**),Agent,Task');
   assert.equal(a[a.indexOf('--session-id') + 1], 'S');
   assert.equal(a[a.indexOf('--allowedTools') + 1], 'Read,Bash(git log:*)');
-  assert.ok(!a.includes('--disallowedTools'));
+  assert.equal(a[a.indexOf('--disallowedTools') + 1], 'Agent,Task');
   assert.deepEqual(a.slice(-5), ['--setting-sources', 'project', '--settings', 'X/settings.json', '--strict-mcp-config']);
   const r = buildArgs({ prompt: 'p', dept, resume: 'R' });
   assert.equal(r[r.indexOf('--resume') + 1], 'R');
@@ -87,8 +95,48 @@ test('parseCommand và tìm claude trên Windows', () => {
   assert.throws(() => resolveWindowsClaude('claude', { where: () => [] }), /Không tìm thấy/);
 });
 
-test('childEnv bỏ CLAUDE*/ANTHROPIC*, thêm COMPANY_*', () => {
-  const env = childEnv({ PATH: 'p', CLAUDECODE: '1', ANTHROPIC_API_KEY: 'k', CLAUDE_CODE_ENTRYPOINT: 'cli' }, { COMPANY_ROOT: 'R' });
-  assert.deepEqual(env, { PATH: 'p', COMPANY_ROOT: 'R' });
+test('childEnv: danh sách cho phép, thêm COMPANY_*, keepEnv', () => {
+  const base = { PATH: 'p', HOME: 'h', CLAUDECODE: '1', ANTHROPIC_API_KEY: 'k', GITHUB_TOKEN: 'g', AWS_SECRET_ACCESS_KEY: 'a' };
+  assert.deepEqual(childEnv(base, { COMPANY_ROOT: 'R' }, [], 'linux'), { PATH: 'p', HOME: 'h', COMPANY_ROOT: 'R' });
+  // Windows: không có HOME trong danh sách; tên biến không phân biệt hoa thường
+  assert.deepEqual(childEnv({ Path: 'p', HOME: 'h', SystemRoot: 'C:\\Windows', userprofile: 'u' }, {}, [], 'win32'),
+    { Path: 'p', SystemRoot: 'C:\\Windows', userprofile: 'u' });
   assert.equal(childEnv({ CLAUDE_X: 'v' }, {}, ['CLAUDE_X']).CLAUDE_X, 'v');
+});
+
+test('permissionRoot, fileList, cmdlineLength', () => {
+  assert.equal(permissionRoot('E:\\AI_AGENT'), '//e/AI_AGENT');
+  assert.equal(permissionRoot('/home/u/AI-AGENT/'), '//home/u/AI-AGENT');
+  const files = Array.from({ length: 45 }, (_, i) => `f${i}.md`);
+  const l = fileList('W', files);
+  assert.equal(l.length, 31);
+  assert.match(l[30], /và 15 file khác trong W/);
+  assert.equal(cmdlineLength(['ab', 'c']), 9);
+});
+
+test('waitsForApproval nhận điều kiện chờ duyệt (O-1), bỏ qua chữ thường', () => {
+  for (const t of ['chỉ push sau khi Chủ tịch xác nhận', 'Ghi CHỜ DUYỆT PUSH', 'chờ Chủ tịch đồng ý rồi gửi', 'push once approved',
+    'gửi khi Chủ tịch cho phép']) {
+    assert.ok(waitsForApproval(t), t);
+  }
+  for (const t of ['git push origin main', 'File README có mục Duyệt', 'Có bằng chứng push thành công']) assert.ok(!waitsForApproval(t), t);
+  const p = (n) => JSON.stringify({ goal_summary: 's', tasks: Array.from({ length: n }, (_, i) => t(`k${i}`, 'rnd')) });
+  assert.match(validatePlan(p(6), DEPS, { maxTasks: 5 }).errors[0], /tối đa 5/);
+  assert.ok(validatePlan(p(5), DEPS, { maxTasks: 5 }).plan);
+});
+
+test('workerPrompt cắt danh sách file của việc phụ thuộc còn 30 mục (F-07)', () => {
+  const files = Array.from({ length: 500 }, (_, i) => `src/m${i}.js`);
+  const dept = { id: 'engineering', name: 'Kỹ thuật', quality_gate: ['x'] };
+  const prompt = workerPrompt({ task: { id: 'T', title: 't', brief: 'b', done_when: 'd', qa: {} }, dept,
+    deps: [{ task: { id: 'T0', title: 't0', department: 'rnd', deliverables: files }, excerpt: '' }], memory: '', cwd: 'W' });
+  assert.match(prompt, /và 470 file khác trong W/);
+  assert.ok(!prompt.includes('m31.js'));
+});
+
+test('orchestrator không đọc data/token (F-02)', () => {
+  const dir = join(dirname(fileURLToPath(import.meta.url)), '..');
+  for (const f of readdirSync(dir).filter((n) => n.endsWith('.mjs'))) {
+    assert.ok(!/['"]token['"]/.test(readFileSync(join(dir, f), 'utf8')), f);
+  }
 });

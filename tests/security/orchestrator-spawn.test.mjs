@@ -61,12 +61,12 @@ test('quá giờ thì dừng tiến trình con', async () => {
 
 // ---- Lỗ hổng còn mở ----
 
-test('F-06: bí mật khác (GITHUB_TOKEN, AWS_*, NPM_TOKEN) không lọt sang agent', { todo: 'F-06 nên dùng danh sách cho phép' }, () => {
+test('F-06: bí mật khác (GITHUB_TOKEN, AWS_*, NPM_TOKEN) không lọt sang agent', () => {
   const env = childEnv({ PATH: 'p', GITHUB_TOKEN: 'g', AWS_SECRET_ACCESS_KEY: 'a', NPM_TOKEN: 'n', OPENAI_API_KEY: 'o' }, {});
   for (const k of ['GITHUB_TOKEN', 'AWS_SECRET_ACCESS_KEY', 'NPM_TOKEN', 'OPENAI_API_KEY']) assert.ok(!(k in env), k);
 });
 
-test('F-07: prompt người làm vừa giới hạn dòng lệnh Windows (32 767 ký tự)', { todo: 'F-07 truyền prompt qua stdin hoặc cắt danh sách file' }, () => {
+test('F-07: prompt người làm vừa giới hạn dòng lệnh Windows (32 767 ký tự)', () => {
   const cwd = 'E:\\AI_AGENT\\workspace\\G-20261220-01';
   const files = Array.from({ length: 500 }, (_, i) => `src/components/module-${i}/index-${i}.js`);
   const deps = [1, 2, 3].map((n) => ({ task: { id: `T-20261220-00${n}`, title: 't', department: 'engineering', deliverables: files }, excerpt: 'x'.repeat(1500) }));

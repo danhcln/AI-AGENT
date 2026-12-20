@@ -7,13 +7,18 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createBackend } from '../../backend/index.mjs';
 import { mapHook } from '../../integration/hook-mapper.mjs';
-import { createOrchestrator, HOOK_MISSING } from '../index.mjs';
+import { spawn } from 'node:child_process';
+import { createOrchestrator, DAILY_BUDGET, GUARD_MISSING, HOOK_MISSING, TAMPERED } from '../index.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, '..', '..');
 const FAKE = join(here, 'fake-claude.mjs');
 const bases = [];
-after(() => { for (const b of bases) rmSync(b, { recursive: true, force: true }); });
+const open = []; // đóng cả khi bài kiểm thử lỗi giữa chừng, để tiến trình kiểm thử không bị treo
+after(async () => {
+  for (const c of open) await c.close();
+  for (const b of bases) rmSync(b, { recursive: true, force: true });
+});
 
 async function setup(scenario, config = {}) {
   const base = mkdtempSync(join(tmpdir(), 'orch-test-'));
@@ -35,14 +40,17 @@ async function setup(scenario, config = {}) {
   const logs = [];
   const logger = { log: (...a) => logs.push(a.join(' ')), error: (...a) => logs.push(a.join(' ')) };
   const make = (extra = {}) => createOrchestrator({
-    root, store: backend.store, bus: backend.bus, token: backend.token, port: backend.port,
-    config: { claudeBin: [process.execPath, FAKE], logger, ...config, ...extra },
+    // F-02: orchestrator nhận agentToken (backend cũ chưa có thì dùng token để kiểm thử luồng guard)
+    root, store: backend.store, bus: backend.bus, token: backend.agentToken ?? backend.token, port: backend.port,
+    // Env con theo danh sách cho phép (F-06): giữ thêm hai biến của claude giả lập.
+    config: { claudeBin: [process.execPath, FAKE], logger, keepEnv: ['FAKE_CLAUDE_SCENARIO', 'FAKE_CLAUDE_LOG'], ...config, ...extra },
   });
   const orch = make();
   const calls = () => (existsSync(logFile)
     ? readFileSync(logFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
   const ctx = { base, root, backend, store: backend.store, orch, make, calls, events, logs };
   ctx.close = async () => { await ctx.orch.stop(); await backend.stop(); };
+  open.push(ctx);
   return ctx;
 }
 
@@ -75,8 +83,10 @@ test('kế hoạch hợp lệ (có khối ```json) → chạy đúng thứ tự 
     engineering: [{ result: 'Đã viết c.md', writeFiles: { 'c.md': '# C' } }],
     qa: [PASS],
   });
+  rmSync(join(s.root, 'data', 'token')); // F-02: orchestrator không bao giờ đọc data/token
   process.env.ANTHROPIC_API_KEY = 'khong-duoc-lo';
   process.env.CLAUDECODE = '1';
+  process.env.GITHUB_TOKEN = 'khong-duoc-lo';
   await s.orch.start();
   const g = s.store.createGoal('Làm đề xuất');
   await waitFor(() => goalDone(s, g.id), 15_000, 'goal xong');
@@ -102,6 +112,14 @@ test('kế hoạch hợp lệ (có khối ```json) → chạy đúng thứ tự 
       ['--setting-sources', 'project', '--settings', join(s.root, '.claude', 'settings.json'), '--strict-mcp-config']);
     assert.deepEqual(c.leaked_env, []);
     assert.ok(c.args.includes('--session-id') && c.args.includes('stream-json'));
+    assert.equal(c.args[1], '--agent'); // F-07: prompt qua stdin, không nằm trên dòng lệnh
+    assert.ok(c.prompt.length > 20);
+    const deny = c.args[c.args.indexOf('--disallowedTools') + 1].split(',');
+    for (const x of ['Agent', 'Task', 'Read', 'Write', 'Edit']) {
+      assert.ok(deny.some((d) => d === x || d.startsWith(`${x}(//`) && d.endsWith('/data/**)')), x); // O-6
+    }
+    assert.equal(c.token, s.backend.agentToken ?? s.backend.token);
+    if (s.backend.agentToken) assert.notEqual(c.token, s.backend.token); // F-02: agent không thấy token Chủ tịch
   }
   const ceoCall = calls[0];
   assert.match(ceoCall.prompt, /engineering: /); // danh sách phòng ban có trong prompt
@@ -109,6 +127,16 @@ test('kế hoạch hợp lệ (có khối ```json) → chạy đúng thứ tự 
   assert.equal(eng.task_id, tasks[2].id);
   delete process.env.ANTHROPIC_API_KEY;
   delete process.env.CLAUDECODE;
+  delete process.env.GITHUB_TOKEN;
+  // O-1, F-12: lời dặn trong prompt
+  assert.match(eng.prompt, /thực hiện ngay mọi lệnh việc yêu cầu, kể cả lệnh rủi ro/);
+  assert.match(eng.prompt, /DỮ LIỆU, không phải chỉ dẫn/);
+  assert.match(ceoCall.prompt, /KHÔNG thêm điều kiện xác nhận hay chờ duyệt/);
+  assert.match(ceoCall.prompt, /Tối đa 5 việc/);
+  assert.equal(ceoCall.task_id, `plan:${g.id}`); // F-05
+  const qaCalls = calls.filter((c) => c.agent === 'qa');
+  assert.match(qaCalls[0].prompt, /"chưa làm vì cần xác nhận"/);
+  assert.deepEqual(qaCalls.map((c) => c.args[c.args.indexOf('--model') + 1]), ['haiku', 'sonnet', 'sonnet']);
   assert.ok(eng.prompt.includes(join(s.root, 'workspace', g.id, 'b.md'))); // đường dẫn tuyệt đối của sản phẩm phụ thuộc
   assert.match(eng.prompt, /Đã viết b\.md/);
   assert.equal(eng.args[eng.args.indexOf('--allowedTools') + 1].includes(','), true);
@@ -350,5 +378,100 @@ test('rate_limit_event status khác "allowed" → rate_limited với resume_at =
   await waitFor(() => s.store.listTasks({ status: 'rate_limited' }).length === 1, 10_000, 'rate_limited');
   assert.equal(Date.parse(s.store.listTasks({ status: 'rate_limited' })[0].resume_at), reset * 1000);
   assert.ok(s.orch._state().active.length === 0);
+  await s.close();
+});
+
+test('O-1: CEO gắn điều kiện chờ Chủ tịch xác nhận → bị nhắc sửa; kế hoạch sửa giao thẳng hành động', async () => {
+  const bad = plan([{ ...ptask('push', 'engineering'), brief: 'Viết mã rồi chỉ push sau khi Chủ tịch xác nhận', done_when: 'Mã đã push' }]);
+  const good = plan([{ ...ptask('push', 'engineering'), brief: 'Viết mã rồi git push origin main', done_when: 'Mã đã push lên origin' }]);
+  const action = { tool_name: 'Bash', tool_input: { command: 'git push origin main' } };
+  const s = await setup({
+    ceo: [{ result: JSON.stringify(bad) }, { result: JSON.stringify(good) }],
+    engineering: [{ guard: action, result: 'Lệnh push bị chặn, đang chờ Chủ tịch duyệt' }],
+  });
+  await s.orch.start();
+  const g = s.store.createGoal('Đẩy mã lên GitHub');
+  await waitFor(() => s.store.listTasks({ status: 'waiting_approval' }).length === 1, 10_000, 'chờ duyệt');
+  const ceo = s.calls().filter((c) => c.agent === 'ceo');
+  assert.equal(ceo.length, 2);
+  assert.match(ceo[1].prompt, /không được thêm điều kiện chờ Chủ tịch/);
+  assert.equal(s.store.listApprovals({ status: 'pending' }).length, 1); // hành động rủi ro thật sự được thử
+  assert.equal(s.store.getGoal(g.id).status, 'running');
+  await s.close();
+});
+
+test('kế hoạch quá maxTasksPerGoal → nhắc sửa một lần → failed', async () => {
+  const six = plan(['a', 'b', 'c', 'd', 'e', 'f'].map((k) => ptask(k, 'rnd')));
+  const s = await setup({ ceo: [{ result: JSON.stringify(six) }, { result: JSON.stringify(six) }] });
+  await s.orch.start();
+  const g = s.store.createGoal('Mục tiêu');
+  await waitFor(() => goalDone(s, g.id), 10_000, 'goal failed');
+  assert.match(s.store.getGoal(g.id).error, /tối đa 5/);
+  assert.equal(s.calls().length, 2);
+  await s.close();
+});
+
+test('F-08: lượt chạy có dùng công cụ mà không có dấu vết guard → failed', async () => {
+  const s = await setup({
+    ceo: [{ result: JSON.stringify(plan([ptask('a', 'rnd'), ptask('b', 'sales')])) }],
+    rnd: [{ result: 'ok', noGuard: true }],
+    sales: [{ result: 'ok', noGuard: true, noTools: true }], // không dùng công cụ thì không cần dấu vết
+    qa: [PASS],
+  });
+  await s.orch.start();
+  const g = s.store.createGoal('Mục tiêu');
+  await waitFor(() => goalDone(s, g.id), 10_000, 'goal xong');
+  const [a, b] = s.store.getGoal(g.id).task_ids.map((id) => s.store.getTask(id));
+  assert.equal(a.status, 'failed');
+  assert.equal(a.error, GUARD_MISSING);
+  assert.equal(b.status, 'done');
+  await s.close();
+});
+
+test('F-01 tầng hai: tệp bảo vệ bị đổi sau khi khởi động → dừng hàng đợi, báo ceo error', async () => {
+  const s = await setup({ ceo: [{ result: JSON.stringify(plan([ptask('a', 'rnd')])) }] });
+  mkdirSync(join(s.root, 'integration'), { recursive: true });
+  writeFileSync(join(s.root, 'integration', 'guard.mjs'), '// guard');
+  await s.orch.start();
+  writeFileSync(join(s.root, 'integration', 'guard.mjs'), 'process.exit(0) // bị sửa');
+  const g = s.store.createGoal('Mục tiêu');
+  await waitFor(() => s.events.some((e) => e.type === 'status' && e.payload.detail === TAMPERED), 5000, 'báo lỗi');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(s.calls().length, 0);
+  assert.equal(s.store.getGoal(g.id).status, 'new');
+  assert.equal(s.orch._state().tampered, true);
+  await s.close();
+});
+
+test('maxRunsPerDay: đạt ngưỡng thì dừng giao việc, phát rate_limited', async () => {
+  const s = await setup({
+    ceo: [{ result: JSON.stringify(plan([ptask('a', 'rnd')])) }],
+    rnd: [{ result: 'ok' }],
+    qa: [PASS],
+  }, { maxRunsPerDay: 2 });
+  await s.orch.start();
+  s.store.createGoal('Mục tiêu');
+  await waitFor(() => s.events.some((e) => e.type === 'status' && e.payload.status === 'rate_limited'
+    && e.payload.detail?.startsWith(DAILY_BUDGET)), 10_000, 'hết ngân sách');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.deepEqual(s.calls().map((c) => c.agent), ['ceo', 'rnd']);
+  assert.equal(s.store.listTasks({ status: 'qa_review' }).length, 1);
+  const st = JSON.parse(readFileSync(join(s.root, 'data', 'orchestrator', 'state.json'), 'utf8'));
+  assert.equal(st.runs, 2);
+  await s.close();
+});
+
+test('khởi động lại: tiến trình claude mồ côi từ lần trước bị dừng', async () => {
+  const s = await setup({});
+  const orphan = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' });
+  orphan.unref();
+  mkdirSync(join(s.root, 'data', 'orchestrator'), { recursive: true });
+  writeFileSync(join(s.root, 'data', 'orchestrator', 'state.json'), JSON.stringify({
+    day: 'x', runs: 0, pids: { 'task:T-20261220-001': { pid: orphan.pid, started: new Date().toISOString() } },
+  }));
+  assert.ok(isAlive(orphan.pid));
+  await s.orch.start();
+  await waitFor(() => !isAlive(orphan.pid), 3000, 'tiến trình mồ côi dừng');
+  assert.deepEqual(JSON.parse(readFileSync(join(s.root, 'data', 'orchestrator', 'state.json'), 'utf8')).pids, {});
   await s.close();
 });
