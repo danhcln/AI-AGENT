@@ -18,6 +18,23 @@ test('settings.json: đủ 9 sự kiện, hook http có token, guard cho PreTool
   assert.ok(s.hooks.PreToolUse.some((g) => g.hooks.some((h) => h.type === 'command' && h.command.includes('/integration/guard.mjs'))));
   assert.deepEqual(s.permissions.deny, ['Write(data/**)', 'Edit(data/**)']);
   const cmd = s.hooks.PreToolUse.flatMap((g) => g.hooks).find((h) => h.type === 'command').command;
-  assert.equal(cmd, 'node "${COMPANY_ROOT:-$CLAUDE_PROJECT_DIR}/integration/guard.mjs"');
+  assert.equal(cmd, '[ -z "$COMPANY_TOKEN" ] && exit 0; node "$COMPANY_ROOT/integration/guard.mjs" || exit 2');
   assert.ok(!JSON.stringify(s).includes('dangerously'));
+});
+
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+
+test('lệnh guard: không COMPANY_TOKEN → thoát 0; có token mà guard không chạy được → thoát 2 (fail closed)', { skip: process.platform === 'win32' }, () => {
+  const cmd = s.hooks.PreToolUse.flatMap((g) => g.hooks).find((h) => h.type === 'command').command;
+  const run = (env) => spawnSync('sh', ['-c', cmd], { env: { PATH: process.env.PATH, ...env }, input: '{}', encoding: 'utf8' });
+  assert.equal(run({}).status, 0);
+  assert.equal(run({ COMPANY_TOKEN: 't', COMPANY_ROOT: mkdtempSync(`${tmpdir()}/nogu-`) }).status, 2);
+  assert.equal(run({ COMPANY_TOKEN: 't' }).status, 2);
+});
+
+test('start.ps1 có BOM UTF-8 (PowerShell 5.1 cần để đọc tiếng Việt)', () => {
+  const b = readFileSync(fileURLToPath(new URL('../windows/start.ps1', import.meta.url)));
+  assert.deepEqual([...b.subarray(0, 3)], [0xef, 0xbb, 0xbf]);
 });
