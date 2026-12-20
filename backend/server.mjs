@@ -1,0 +1,201 @@
+// Máy chủ HTTP + SSE chỉ nghe 127.0.0.1. Chủ sở hữu: Backend.
+// Route theo contracts/interfaces.md mục 1.3.
+import { createServer } from 'node:http';
+import { timingSafeEqual } from 'node:crypto';
+import { existsSync, realpathSync, statSync, createReadStream } from 'node:fs';
+import { extname, join, resolve, sep } from 'node:path';
+import { fingerprint } from '../contracts/index.mjs';
+import { StoreError } from './store.mjs';
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
+  '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.ico': 'image/x-icon',
+  '.txt': 'text/plain; charset=utf-8', '.map': 'application/json; charset=utf-8',
+  '.woff2': 'font/woff2', '.glb': 'model/gltf-binary',
+};
+const MAX_BODY = 1024 * 1024;
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function createHttpServer({ backend, officeDir, mapHook }) {
+  const { store, bus } = backend;
+  const sseClients = new Set();
+  const sockets = new Set();
+  const officeReal = existsSync(officeDir) ? realpathSync(officeDir) : null;
+
+  const allowedHosts = () => [`127.0.0.1:${backend.port}`, `localhost:${backend.port}`];
+
+  function tokenOk(req, url) {
+    const h = req.headers.authorization || '';
+    const given = h.startsWith('Bearer ') ? h.slice(7).trim() : (url.searchParams.get('token') || '');
+    const a = Buffer.from(given);
+    const b = Buffer.from(backend.token);
+    return a.length === b.length && timingSafeEqual(a, b);
+  }
+
+  function sendJson(res, status, body) {
+    const text = JSON.stringify(body);
+    res.writeHead(status, {
+      'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(text),
+      'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
+    });
+    res.end(text);
+  }
+
+  function readJson(req) {
+    return new Promise((ok, fail) => {
+      let size = 0;
+      const chunks = [];
+      req.on('data', (c) => {
+        size += c.length;
+        if (size > MAX_BODY) { fail(new HttpError(413, 'Nội dung quá lớn')); req.destroy(); return; }
+        chunks.push(c);
+      });
+      req.on('end', () => {
+        if (!chunks.length) { ok({}); return; }
+        try {
+          const v = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          ok(v);
+        } catch { fail(new HttpError(400, 'JSON không hợp lệ')); }
+      });
+      req.on('error', fail);
+    });
+  }
+
+  function serveStatic(req, res, pathname) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'Method không được phép');
+    if (!officeReal) throw new HttpError(404, 'Không có thư mục office');
+    let rel;
+    try { rel = decodeURIComponent(pathname); } catch { throw new HttpError(400, 'Đường dẫn sai'); }
+    if (rel.includes('\0') || rel.includes('\\') || rel.split('/').includes('..')) throw new HttpError(403, 'Đường dẫn bị chặn');
+    if (rel.endsWith('/')) rel += 'index.html';
+    const full = resolve(officeDir, `.${rel}`);
+    if (full !== officeDir && !full.startsWith(resolve(officeDir) + sep)) throw new HttpError(403, 'Đường dẫn bị chặn');
+    if (!existsSync(full)) throw new HttpError(404, 'Không tìm thấy');
+    const real = realpathSync(full); // chặn symlink thoát ra ngoài
+    if (!real.startsWith(officeReal + sep)) throw new HttpError(403, 'Đường dẫn bị chặn');
+    const st = statSync(real);
+    if (!st.isFile()) throw new HttpError(404, 'Không tìm thấy');
+    res.writeHead(200, {
+      'content-type': MIME[extname(real).toLowerCase()] || 'application/octet-stream',
+      'content-length': st.size, 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff',
+    });
+    if (req.method === 'HEAD') { res.end(); return; }
+    createReadStream(real).pipe(res);
+  }
+
+  function openSse(req, res) {
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform',
+      connection: 'keep-alive', 'x-content-type-options': 'nosniff',
+    });
+    const send = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
+    res.write(': ok\n\n');
+    for (const ev of Object.values(bus.latestStatuses())) send('status', ev);
+    const off = bus.subscribe(({ type, payload }) => send(type, payload));
+    const beat = setInterval(() => res.write(': ping\n\n'), 15000);
+    beat.unref();
+    const client = { res, close: () => { clearInterval(beat); off(); sseClients.delete(client); } };
+    sseClients.add(client);
+    req.on('close', client.close);
+  }
+
+  async function route(req, res, url) {
+    const { pathname } = url;
+    const m = req.method;
+    if (!pathname.startsWith('/api/') && pathname !== '/hook') return serveStatic(req, res, pathname);
+    if (pathname === '/api/health' && m === 'GET') return sendJson(res, 200, { ok: true });
+    if (!tokenOk(req, url)) throw new HttpError(401, 'Thiếu hoặc sai token');
+
+    if (pathname === '/api/roster' && m === 'GET') return sendJson(res, 200, store.getRoster());
+    if (pathname === '/api/state' && m === 'GET') {
+      return sendJson(res, 200, {
+        roster: store.getRoster(), agents: bus.latestStatuses(), goals: store.listGoals(),
+        tasks: store.listTasks(), approvals: store.listApprovals(),
+      });
+    }
+    if (pathname === '/api/goals') {
+      if (m === 'GET') return sendJson(res, 200, store.listGoals());
+      if (m === 'POST') {
+        const body = await readJson(req);
+        if (typeof body.text !== 'string' || !body.text.trim()) throw new HttpError(400, 'Thiếu text');
+        return sendJson(res, 201, store.createGoal(body.text));
+      }
+    }
+    if (pathname === '/api/tasks' && m === 'GET') {
+      return sendJson(res, 200, store.listTasks({ goal_id: url.searchParams.get('goal_id') || undefined, status: url.searchParams.get('status') || undefined }));
+    }
+    if (pathname === '/api/approvals' && m === 'GET') {
+      return sendJson(res, 200, store.listApprovals({ status: url.searchParams.get('status') || undefined }));
+    }
+    const dm = pathname.match(/^\/api\/approvals\/([A-Za-z0-9-]+)\/decision$/);
+    if (dm && m === 'POST') {
+      const body = await readJson(req);
+      return sendJson(res, 200, store.decideApproval(dm[1], body.decision, 'chu-tich'));
+    }
+    if (pathname === '/api/guard/check' && m === 'POST') {
+      const b = await readJson(req);
+      if (typeof b.session_id !== 'string' || typeof b.tool_name !== 'string' || !b.tool_name) {
+        throw new HttpError(400, 'Thiếu session_id hoặc tool_name');
+      }
+      const input = b.tool_input && typeof b.tool_input === 'object' ? b.tool_input : {};
+      const fp = fingerprint(b.tool_name, input);
+      const used = store.consumeApproval({ session_id: b.session_id, fingerprint: fp });
+      if (used) return sendJson(res, 200, { decision: 'allow', approval_id: used.id, reason: `Đã được Chủ tịch duyệt (${used.id})` });
+      const info = store.lookupSession(b.session_id);
+      const a = store.createApproval({
+        task_id: info?.task_id ?? null, agent_id: info?.agent_id ?? 'ceo', session_id: b.session_id,
+        tool_name: b.tool_name, tool_input: input, reason: b.reason ?? '',
+      });
+      return sendJson(res, 200, { decision: 'deny', approval_id: a.id, reason: `Đang chờ Chủ tịch duyệt (${a.id})` });
+    }
+    if (pathname === '/api/events' && m === 'GET') return openSse(req, res);
+    if (pathname === '/hook' && m === 'POST') {
+      const payload = await readJson(req);
+      try {
+        if (mapHook) {
+          const events = mapHook(payload, { lookupSession: store.lookupSession });
+          for (const ev of events || []) {
+            try { bus.publish('status', ev); } catch (e) { console.error('Hook: sự kiện sai schema:', e.message); }
+          }
+        }
+      } catch (e) { console.error('Hook: lỗi mapHook:', e.message); }
+      return sendJson(res, 200, {});
+    }
+    throw new HttpError(404, 'Không có route');
+  }
+
+  const server = createServer(async (req, res) => {
+    try {
+      if (!allowedHosts().includes(String(req.headers.host || '').toLowerCase())) throw new HttpError(403, 'Host không được phép');
+      const origin = req.headers.origin;
+      if (origin !== undefined && !allowedHosts().map((h) => `http://${h}`).includes(String(origin).toLowerCase())) {
+        throw new HttpError(403, 'Origin không được phép');
+      }
+      const url = new URL(req.url, 'http://127.0.0.1');
+      await route(req, res, url);
+    } catch (e) {
+      if (res.headersSent) { res.end(); return; }
+      let status = e.status || 500;
+      if (e instanceof StoreError) status = { INVALID: 400, NOT_FOUND: 404, CONFLICT: 409 }[e.code] || 500;
+      if (status === 500) console.error('Lỗi máy chủ:', e);
+      sendJson(res, status, { error: status === 500 ? 'Lỗi máy chủ' : e.message });
+    }
+  });
+  server.on('connection', (s) => { sockets.add(s); s.on('close', () => sockets.delete(s)); });
+
+  return {
+    server,
+    closeAll() {
+      for (const c of [...sseClients]) { c.close(); c.res.end(); }
+      for (const s of sockets) s.destroy();
+    },
+  };
+}
