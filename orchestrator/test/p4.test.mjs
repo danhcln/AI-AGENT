@@ -132,7 +132,9 @@ test('nhân viên: model của roster ghi đè model phòng; agent enabled:false
 
 test('hủy việc đang chạy: dừng tiến trình, không QA, có finished_at', async () => {
   const s = await setup({ engineering: [{ hang: true }], qa: [PASS] });
-  const { t } = direct(s);
+  const { t, g } = direct(s);
+  const evs = [];
+  s.backend.bus.subscribe((e) => evs.push({ type: e.type, ...e.payload }));
   await s.orch.start();
   const call = await waitFor(() => s.calls().find((c) => c.agent === 'engineering'), 10_000, 'worker chạy');
   await waitFor(() => s.store.getTask(t.id).status === 'running');
@@ -144,6 +146,12 @@ test('hủy việc đang chạy: dừng tiến trình, không QA, có finished_a
   await new Promise((res) => setTimeout(res, 300));
   assert.equal(s.store.getTask(t.id).status, 'cancelled');
   assert.equal(s.calls().filter((c) => c.agent === 'qa').length, 0);
+  // Agent không kẹt "Đang làm"; goal chỉ có việc bị hủy thì cancelled, không báo error.
+  await waitFor(() => s.store.getGoal(g.id).status === 'cancelled', 5_000, 'goal cancelled');
+  const idle = evs.filter((e) => e.agent_id === t.agent && e.status === 'idle' && e.detail === 'Việc đã bị Chủ tịch hủy');
+  assert.ok(idle.length >= 1);
+  assert.equal(evs.filter((e) => e.type === 'status' && e.status === 'error').length, 0);
+  assert.equal(s.store.getGoal(g.id).error ?? null, null);
   await s.close();
 });
 

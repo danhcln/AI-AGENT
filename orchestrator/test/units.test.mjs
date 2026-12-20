@@ -270,3 +270,15 @@ test('L5: prompt nói push một lần, không đòi lưu ls-remote vào file', 
   assert.match(src, /push MỘT lần/);
   assert.match(src, /KHÔNG đòi lưu kết quả git ls-remote/);
 });
+
+test('workerPrompt: git và quy tắc không cd chỉ cho phòng có Bash', () => {
+  const task = { id: 'T', title: 't', brief: 'b', done_when: 'd', qa: {} };
+  const base = { id: 'x', name: 'X', quality_gate: ['x'] };
+  const withBash = workerPrompt({ task, dept: { ...base, tools: ['Read', 'Bash'] }, deps: [], memory: '', cwd: 'W' });
+  assert.match(withBash, /dùng git ngay tại đây/);
+  assert.match(withBash, /Không dùng `cd`/);
+  assert.match(withBash, /không `\| tee`/);
+  const noBash = workerPrompt({ task, dept: { ...base, tools: ['Read', 'Write', 'Edit'] }, deps: [], memory: '', cwd: 'W' });
+  assert.match(noBash, /chỉ dùng Write, Edit, Read/);
+  assert.ok(!/dùng git ngay|git push:|`cd`/.test(noBash));
+});

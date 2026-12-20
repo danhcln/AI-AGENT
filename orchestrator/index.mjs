@@ -603,7 +603,10 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
     if (!t || typeof t !== 'object') return;
     if (t.status === 'cancelled') {
       const e = active.get(`task:${t.id}`);
-      if (e) { log(`${t.id}: bị hủy, dừng tiến trình`); e.run.kill(); }
+      if (e) {
+        log(`${t.id}: bị hủy, dừng tiến trình`); e.run.kill();
+        emitTask(t, 'idle', 'Việc đã bị Chủ tịch hủy'); // agent không còn kẹt "Đang làm"
+      }
       if (!t.finished_at) {
         try { store.updateTask(t.id, fin()); } catch (err) { warn(`Không đặt finished_at cho ${t.id}:`, err.message); }
       }
@@ -659,14 +662,18 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
     const tasks = store.listTasks({ goal_id: goal.id });
     if (!tasks.length || !tasks.every((t) => TERMINAL.has(t.status))) return;
     const ok = tasks.every((t) => t.status === 'done');
+    // Chỉ có việc bị hủy (không việc nào thất bại): mục tiêu bị hủy, không phải thất bại.
+    const cancelledOnly = !ok && tasks.every((t) => t.status === 'done' || t.status === 'cancelled');
     const head = (goal.summary ?? '').split('\n')[0];
     const label = { done: 'xong', failed: 'thất bại', cancelled: 'bị hủy' };
     const lines = tasks.map((t) => `- ${t.id} [${label[t.status]}] ${cut(t.title, 120)}`);
     const summary = `${head}\nKết quả: ${tasks.filter((t) => t.status === 'done').length}/${tasks.length} việc đạt.\n${lines.join('\n')}`.slice(0, 4000);
-    const patch = { status: ok ? 'done' : 'failed', summary };
-    if (!ok) patch.error = cut(`Có việc không hoàn thành: ${tasks.filter((t) => t.status !== 'done').map((t) => t.id).join(', ')}`, 2000);
+    const patch = { status: ok ? 'done' : cancelledOnly ? 'cancelled' : 'failed', summary };
+    if (cancelledOnly) patch.error = null;
+    else if (!ok) patch.error = cut(`Có việc không hoàn thành: ${tasks.filter((t) => t.status !== 'done').map((t) => t.id).join(', ')}`, 2000);
     store.updateGoal(goal.id, patch);
-    emit({ ...ceoInfo(), status: ok ? 'done' : 'error', detail: `${goal.id} ${ok ? 'hoàn thành' : 'thất bại'}` });
+    if (cancelledOnly) emit({ ...ceoInfo(), status: 'idle', detail: `${goal.id} đã bị hủy` });
+    else emit({ ...ceoInfo(), status: ok ? 'done' : 'error', detail: `${goal.id} ${ok ? 'hoàn thành' : 'thất bại'}` });
   }
 
   function depsDone(t, byId) {
