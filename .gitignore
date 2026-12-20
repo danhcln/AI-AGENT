@@ -1,0 +1,10 @@
+# Nguồn tham khảo: tải lại bằng scripts/fetch-research.(ps1|sh)
+research/
+# Dữ liệu lúc chạy, chỉ backend ghi
+data/
+workspace/
+node_modules/
+*.log
+.env
+.DS_Store
+Thumbs.db

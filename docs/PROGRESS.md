@@ -1,28 +1,24 @@
 # Tiến độ
 
-Cập nhật: 2026-12-19. Trạng thái: **DỪNG, chờ Chủ tịch duyệt chạy thử** (mục 5 của `02-tuong-thich-windows.md`).
+Cập nhật: 2026-12-20. Trạng thái: **P0 xong, chờ bắt đầu P1** (Backend, Agent Designer, 3D Dev song song).
 
 ## Đã xong
-- Nghiên cứu thêm ai-ceo-framework (commit `f8c32d3`) theo yêu cầu của Chủ tịch ngày 2026-12-19.
-- Clone 4 repo vào `research\`, không chỉnh sửa, chưa cài hay chạy gì.
-- Phân tích tĩnh 3 repo, kiểm chứng lại báo cáo của 3 subagent.
-- `01-nghien-cuu-repo.md`.
-- `02-tuong-thich-windows.md`, bản phân tích tĩnh.
+- 2026-12-19: nghiên cứu 4 repo (`01`), phân tích tương thích Windows (`02`, chỉ phân tích tĩnh).
+- 2026-12-20: kiến trúc `03-kien-truc.md` được Chủ tịch duyệt (PR #1). Chọn không viết lại lịch sử git.
+- 2026-12-20 P0: bỏ theo dõi `research/` (tải lại bằng `scripts/fetch-research.*`), khung repo (`package.json`, `app.mjs`, `scripts/run-tests.mjs`), hợp đồng `contracts/` (7 schema, mẫu, bộ kiểm tra, fingerprint, `interfaces.md`), `CLAUDE.md`, `THIRD_PARTY_NOTICES.md`.
 
 ## Kết luận cần giữ lại
-- Hướng kiến trúc: Claude Code làm nền, ai-ceo-framework làm khung khởi đầu (văn phòng 3D, định nghĩa phòng ban, QA độc lập). Tự viết bộ điều phối nhỏ bằng Node.js thay cho script Bash. Mượn thiết kế phê duyệt của Paperclip, lấy chuyên môn sâu từ agency-agents làm skill.
-- 10 điểm yếu của ai-ceo-framework phải sửa: xem `01`, mục 4. Quan trọng nhất: phê duyệt chỉ là lời dặn, chưa có cơ chế chặn.
-- Paperclip: không làm nền vì lỗi kẹt hàng đợi trên Windows (issue #24458). Không đặt `HEARTBEAT_SCHEDULER_ENABLED=false`.
-- My Virtual Office: bản miễn phí tối đa 3 agent, AGPL, đường kết nối mới cần API key.
-- `claude -p` và Agent SDK đăng nhập bằng gói thuê bao vẫn trừ vào hạn mức gói: https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan
-- Hạn mức gói giả định "ordinary, individual usage". Sản phẩm phục vụ người dùng khác phải dùng API key: https://code.claude.com/docs/en/legal-and-compliance
-- `claude --bare` không dùng đăng nhập thuê bao, nên không được dùng: https://code.claude.com/docs/en/headless
+- Hướng kiến trúc và lý do loại Paperclip, my-virtual-office: xem `01` và `03`.
+- `claude -p` bằng thuê bao trừ vào hạn mức gói: https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan
+- Hạn mức gói cho dùng cá nhân; phục vụ người khác phải dùng API key: https://code.claude.com/docs/en/legal-and-compliance
+- Không dùng `claude --bare`: https://code.claude.com/docs/en/headless
+- Không đặt `HEARTBEAT_SCHEDULER_ENABLED=false` nếu sau này thử Paperclip.
 
 ## Việc kế tiếp
-1. Chạy các bài thử được duyệt, cập nhật nhãn bằng chứng trong `02`.
-2. Viết `03-kien-truc.md`, `04-nhan-su.md`, `05-roadmap.md`, `00-tom-tat-chu-tich.md`.
-3. Rà soát tiêu chí nghiệm thu, xác nhận `research\` không bị chỉnh sửa.
+1. P1 (cloud, song song): Backend, Agent Designer, 3D Dev.
+2. L0 (local, Windows): chạy thử T1 của `02` §5, xác minh các mục **[xác minh ở L0]** trong `03`.
+3. P2: Orchestrator, Integration; L1 thử hooks và guard trên Windows.
+4. P3: QA & Security; L2 kiểm thử E2E trên Windows.
 
 ## Câu hỏi mở
-- Chủ tịch duyệt bài thử nào: T1, T2, T3?
-- Chủ tịch đang dùng gói nào (Pro, Max, Ultra)? Cần để đặt trần số agent chạy song song.
+- Chủ tịch dùng gói nào (Pro, Max)? Ảnh hưởng `MAX_PARALLEL` và model mặc định.

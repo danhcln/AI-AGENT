@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "approval.schema.json",
+  "title": "Approval",
+  "description": "Yêu cầu Chủ tịch duyệt một hành động rủi ro. Agent không thể ghi; chỉ guard (qua API) tạo, chỉ Chủ tịch quyết định.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "task_id", "agent_id", "action", "reason", "status", "single_use", "requested_at", "decided_at", "decided_by", "consumed_at"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^A-[0-9]{8}-[0-9]{3,}$" },
+    "task_id": { "type": ["string", "null"] },
+    "agent_id": { "type": "string" },
+    "session_id": { "type": ["string", "null"] },
+    "action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool_name", "summary", "fingerprint"],
+      "properties": {
+        "tool_name": { "type": "string", "minLength": 1 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "fingerprint": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+      }
+    },
+    "reason": { "type": "string", "maxLength": 1000 },
+    "status": { "enum": ["pending", "approved", "rejected", "consumed", "expired"] },
+    "single_use": { "type": "boolean" },
+    "requested_at": { "type": "string", "format": "date-time" },
+    "decided_at": { "type": ["string", "null"], "format": "date-time" },
+    "decided_by": { "type": ["string", "null"] },
+    "consumed_at": { "type": ["string", "null"], "format": "date-time" }
+  }
+}
