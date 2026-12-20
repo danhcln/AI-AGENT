@@ -222,13 +222,20 @@ test('F-04: symlink trong workspace trỏ ra ngoài bị chặn khi Write/Edit',
   } finally { rmSync(base, { recursive: true, force: true }); }
 });
 
-test('F-13: agent công ty không đọc ngoài thư mục gốc hay trong data/, không dùng Agent/Task', () => {
-  for (const p of ['/etc/passwd', 'C:\\Windows\\win.ini', '~/.ssh/id_rsa', '../../../x', '/proj/root/data/token', '..\\..\\data\\token', '$HOME/x']) {
+test('F-13/L4: agent công ty chỉ đọc trong workspace của mục tiêu, không dùng Agent/Task', () => {
+  for (const p of ['/etc/passwd', 'C:\\Windows\\win.ini', '~/.ssh/id_rsa', '../../../x', '/proj/root/data/token', '..\\..\\data\\token', '$HOME/x',
+    '/proj/root/docs/x.md', '/proj/root/office/mock/state.json', '/proj/root/company/roster.json', '/proj/root/backend/server.mjs',
+    '/proj/root/workspace/g2/a.md', '../g2/a.md']) {
     assert.equal(sc('Read', { file_path: p }), 'block', p);
   }
+  assert.equal(sc('Read', { file_path: `${WS}/sub/a.md` }), 'pass');
+  assert.equal(sc('Read', { file_path: '.claude/skills/x/SKILL.md' }), 'pass', 'skill đã chép vào workspace');
   assert.equal(sc('Read', { file_path: 'a.md' }), 'pass');
-  assert.equal(sc('Read', { file_path: '/proj/root/docs/x.md' }), 'pass');
   assert.equal(sc('Read', {}), 'block');
+  assert.equal(sc('Read', { file_path: 'a.md' }, '/proj/root/docs'), 'block', 'cwd không phải workspace thì không đọc gì');
+  assert.equal(sc('Grep', { pattern: 'x', path: '/proj/root/docs' }), 'block');
+  assert.equal(sc('Glob', { pattern: '/proj/root/office/**' }), 'block');
+  assert.equal(sc('Glob', { pattern: '../../docs/**' }), 'block');
   assert.equal(sc('Grep', { pattern: 'x', path: '/etc' }), 'block');
   assert.equal(sc('Grep', { pattern: 'x' }), 'pass');
   assert.equal(sc('Glob', { pattern: '/etc/**' }), 'block');
@@ -317,4 +324,20 @@ test('L3: agent công ty không ghi vào .git/ hay .claude/ trong workspace (hoo
   }
   assert.equal(scBash('cat .gitignore'), 'pass');
   assert.equal(scBash('git add . && git commit -m x'), 'pass');
+});
+
+test('L4: lệnh đọc trong workspace: grep, cmp, diff, git checkout -q -b, git config user.*; không find', () => {
+  for (const c of ['grep -rn "TODO" .', 'grep -E "a|b" a.md', 'GREP x a.md', 'cmp a.txt b.txt', 'diff a.txt sub/b.txt', 'diff -u a b',
+    'git checkout -q -b ban-moi', 'git checkout --quiet -b x origin/main', 'git switch -q -c y', 'git config user.name', 'git config --get user.email',
+    'git -C . config user.name']) {
+    assert.equal(scBash(c), 'pass', c);
+  }
+  for (const c of ['grep -r x ..', 'grep -r x /etc', 'grep -r x /proj/root/docs', 'cmp a ../../docs/x.md', 'diff a /proj/root/office/mock/state.json',
+    'cat /proj/root/docs/x.md', 'cat /proj/root/office/mock/state.json', 'ls /proj/root/company', 'grep x ~/.ssh/id', 'cat $HOME/x']) {
+    assert.equal(scBash(c), 'block', c);
+  }
+  for (const c of ['find . -name x', 'find . -exec rm {} ;', 'find . -delete', 'git config user.name Hacker', 'git config --global user.name x',
+    'git config core.hooksPath x', 'git config --get core.sshCommand', 'git checkout -q main']) {
+    assert.equal(scBash(c), 'ask', c);
+  }
 });
