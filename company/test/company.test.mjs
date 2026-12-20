@@ -92,3 +92,21 @@ test('finance: hồ sơ và tiêu chuẩn chất lượng cùng cho phép đơn 
   assert.ok(fin.quality_gate.some((g) => /đơn giá/i.test(g)));
   assert.ok(fin.quality_gate.some((g) => /giả định/.test(g)));
 });
+
+test('P4: mỗi phòng có đúng một lead enabled, không đặt model trong roster', () => {
+  for (const { d } of depts) {
+    const leads = roster.agents.filter((a) => a.department === d.id && a.role === 'lead');
+    assert.equal(leads.length, 1, `phòng ${d.id} cần đúng một lead`);
+    assert.equal(leads[0].enabled, true, `lead ${d.id} phải enabled`);
+    assert.equal(leads[0].agent_id, d.agent);
+  }
+  for (const a of roster.agents) assert.equal(a.model, undefined, `${a.agent_id} không được có model`);
+});
+
+test('P4: hồ sơ agent có mục "Ghi nhớ của bạn" và dưới 4 KB', () => {
+  for (const { d } of depts) {
+    const text = read(`.claude/agents/${d.agent}.md`);
+    assert.match(text, /Ghi nhớ của bạn/, `${d.agent} thiếu mục ghi nhớ`);
+    assert.ok(Buffer.byteLength(text) < 4096);
+  }
+});
