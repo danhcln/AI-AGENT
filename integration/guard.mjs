@@ -220,7 +220,9 @@ export function classify(payload, { root = DEFAULT_ROOT, rules = loadRules(), ta
     return { action: 'pass' };
   }
   if (taskScoped && rules.read_tools.includes(tool)) {
-    const readCtx = { ...ctx, region: normRoot, regionOrig: String(root) };
+    // L4: agent công ty chỉ đọc trong workspace của mục tiêu (không đọc docs/, office/mock/, mã nguồn, kho remote trong data/).
+    if (!region) return { action: 'block', reason: 'Bị chặn: không xác định được workspace của lượt chạy' };
+    const readCtx = ctx;
     const forbidden = rules.read_forbidden_dirs.map((d) => d.toLowerCase());
     const targets = [];
     if (tool === 'Read') targets.push(input.file_path ?? input.notebook_path);
