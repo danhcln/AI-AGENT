@@ -10,7 +10,21 @@ export const PRIORITIES = [['low', 'Thấp'], ['normal', 'Thường'], ['high', 
 export const PRIORITY_LABELS = Object.fromEntries(PRIORITIES);
 export const MODELS = ['haiku', 'sonnet', 'opus'];
 
-const DEPT_LABELS = Object.fromEntries(DEPARTMENT_ROOMS.map((d) => [d.id, d.label.charAt(0) + d.label.slice(1).toLowerCase()]));
+// Tên phòng ban đúng như `name` trong company/departments/*.json (kiểm thử giữ hai nơi khớp nhau).
+// Không tự đổi hoa thường từ nhãn phòng 3D (trước đây ra "Qa & bảo mật", "Phòng ceo").
+export const DEPARTMENT_NAMES = {
+  executive: 'Ban điều hành',
+  engineering: 'Kỹ thuật',
+  qa: 'QA và Bảo mật',
+  solutions: 'Giải pháp AI',
+  sales: 'Kinh doanh',
+  marketing: 'Marketing',
+  'customer-success': 'Chăm sóc khách hàng',
+  rnd: 'Nghiên cứu và phát triển',
+  finance: 'Tài chính',
+  hr: 'Nhân sự',
+};
+const DEPT_LABELS = Object.fromEntries(DEPARTMENT_ROOMS.map((d) => [d.id, DEPARTMENT_NAMES[d.id] ?? d.label]));
 export function departmentLabel(id) { return DEPT_LABELS[id] ?? id; }
 
 // --- Giao việc ---

@@ -1,5 +1,6 @@
 // Chuyển từ Hermes Virtual Office (MIT) src/lib/office/materials.ts @ 1d23350d7df734b551bea52167d02aeaf23158e2
 // bằng scripts/port-engine.mjs (bỏ kiểu TypeScript, đổi import). Xem THIRD_PARTY_NOTICES.md.
+// P4 (3D Dev): bỏ transmission của kính cho nhẹ; các chỗ đổi có chú thích "P4".
 import * as THREE from '../../vendor/three.module.js';
 function canvasTex(size, draw) {
     const cv = document.createElement('canvas');
@@ -89,10 +90,9 @@ export function glassReal() {
         color: 0xd6e8f0,
         roughness: 0.05,
         metalness: 0,
-        transmission: 0.9,
-        thickness: 0.05,
+        // P4: bỏ hiệu ứng truyền sáng (transmission) vì nó vẽ lại cả cảnh vào một khung phụ mỗi khung hình (gấp đôi lệnh vẽ).
         transparent: true,
-        opacity: 0.5,
+        opacity: 0.42,
         side: THREE.DoubleSide
     });
 }
