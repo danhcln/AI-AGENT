@@ -2,6 +2,7 @@
 // FAKE_CLAUDE_SCENARIO: file JSON { "<agent>": [bước, ...] }; lần gọi thứ n của agent dùng bước thứ n (hết thì dùng bước cuối).
 // FAKE_CLAUDE_LOG: file JSONL ghi mỗi lần gọi (tham số, pid, session, quyết định guard).
 // Một bước: { result, isError, exit, noResult, sessionId: "new", rateLimit: "<chữ>", rateEvent: {...},
+//             usage: { input_tokens, output_tokens, cache_read_input_tokens }, toolName, toolInput, toolError,
 //             hang: true, writeFiles: { "<đường dẫn>": "<nội dung>" }, guard: { tool_name, tool_input }, guards: [...],
 //             delayMs, stderr, noHook: true, noGuard: true, noTools: true }
 // Prompt đọc từ stdin khi `-p` không kèm giá trị (F-07). Mặc định giả lập ghi dấu vết guard
@@ -107,12 +108,15 @@ if (step.hang) {
   }
   const text = typeof step.result === 'string' ? step.result : JSON.stringify(step.result ?? 'ok');
   if (!step.noTools) {
-    out({ type: 'assistant', session_id: sessionId, message: { content: [{ type: 'tool_use', id: 't1', name: 'Read', input: {} }] } });
+    out({ type: 'assistant', session_id: sessionId, message: { content: [{ type: 'tool_use', id: 't1', name: step.toolName ?? 'Read', input: step.toolInput ?? {} }] } });
+    if (step.toolError) {
+      out({ type: 'user', session_id: sessionId, message: { content: [{ type: 'tool_result', tool_use_id: 't1', is_error: true, content: step.toolError }] } });
+    }
   }
   out({ type: 'assistant', session_id: sessionId, message: { content: [{ type: 'text', text }] } });
   if (!step.noResult) {
     out({ type: 'result', subtype: step.isError ? 'error_during_execution' : 'success', is_error: Boolean(step.isError),
-      result: text, session_id: sessionId, num_turns: 1 });
+      result: text, session_id: sessionId, num_turns: 1, ...(step.usage ? { usage: step.usage } : {}) });
   }
   process.exit(step.exit ?? 0);
 }

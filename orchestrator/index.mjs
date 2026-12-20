@@ -8,6 +8,7 @@ import { buildArgs, childEnv, cmdlineLength, killTree, MAX_CMDLINE, resolveComma
 import { cannotFinish, parseQa, validatePlan } from './plan.mjs';
 import { prepareWorkspace } from './workspace.mjs';
 import { measureFacts } from './facts.mjs';
+import { clip, eventToEntries, redact } from './logs.mjs';
 import { ceoFixPrompt, ceoPrompt, qaPrompt, resumePrompt, workerPrompt } from './prompts.mjs';
 
 export { isRateLimit, parseResetAt, detectRateLimit } from './rate-limit.mjs';
@@ -25,6 +26,9 @@ const RL_QA = 'Chạm giới hạn hạn mức khi chấm QA; sẽ chấm lại'
 const CHAIRMAN = 'chu-tich';
 const SKIP_DIRS = new Set(['.orchestrator', '.claude', '.git', 'node_modules']);
 const MAX_TIMER = 2 ** 31 - 1;
+const PRIORITY_RANK = { high: 0, normal: 1, low: 2 };
+const redactLine = (s) => redact(s);
+const emptyTokens = () => ({ input: 0, output: 0, cache_read: 0 });
 
 const cut = (s, n) => {
   const t = String(s ?? '').replace(/\s+/g, ' ').trim();
@@ -125,8 +129,12 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
   function loadState() {
     try {
       const v = JSON.parse(readFileSync(stateFile, 'utf8'));
-      return { day: v.day ?? localDay(), runs: Number(v.runs) || 0, pids: v.pids && typeof v.pids === 'object' ? v.pids : {} };
-    } catch { return { day: localDay(), runs: 0, pids: {} }; }
+      return {
+        day: v.day ?? localDay(), runs: Number(v.runs) || 0, pids: v.pids && typeof v.pids === 'object' ? v.pids : {},
+        tokens: { ...emptyTokens(), ...(v.tokens ?? {}) }, by_agent: v.by_agent && typeof v.by_agent === 'object' ? v.by_agent : {},
+        rate_limit: v.rate_limit ?? null,
+      };
+    } catch { return { day: localDay(), runs: 0, pids: {}, tokens: emptyTokens(), by_agent: {}, rate_limit: null }; }
   }
   let state = loadState();
   function saveState() {
@@ -138,9 +146,57 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
     } catch (e) { warn('Không ghi được trạng thái orchestrator:', e.message); }
   }
   function runsToday() {
-    if (state.day !== localDay()) { state.day = localDay(); state.runs = 0; saveState(); }
+    if (state.day !== localDay()) { state.day = localDay(); state.runs = 0; state.tokens = emptyTokens(); state.by_agent = {}; saveState(); }
     return state.runs;
   }
+
+  // ---------- P4: nhật ký, hạn mức, roster ----------
+  // Store cũ chưa có appendLog/setUsage thì bỏ qua; mọi lỗi ghi nhật ký không được làm hỏng lượt chạy.
+  function pushLog(entry) {
+    if (typeof store.appendLog !== 'function') return;
+    try { store.appendLog(entry); } catch (e) { warn('Không ghi được nhật ký:', e.message); }
+  }
+  const logNow = (ctx, kind, text) => pushLog({ v: 1, ts: new Date().toISOString(), agent_id: ctx.agent_id, task_id: ctx.task_id ?? null,
+    session_id: ctx.session_id ?? null, kind, text: clip(text) });
+  function publishUsage() {
+    if (typeof store.setUsage !== 'function') return;
+    try {
+      runsToday();
+      const rl = state.rate_limit;
+      store.setUsage({
+        ts: new Date().toISOString(), day: state.day, runs_today: state.runs, max_runs_per_day: cfg.maxRunsPerDay,
+        running: active.size, queued: store.listTasks({ status: 'queued' }).length,
+        tokens_today: { ...state.tokens }, by_agent: { ...state.by_agent },
+        rate_limit: rl ? { status: rl.status, type: rl.type ?? null, resets_at: rl.resets_at ?? null } : null,
+      });
+    } catch (e) { warn('Không ghi được hạn mức:', e.message); }
+  }
+  function noteRateEvent(info) {
+    if (!info || typeof info !== 'object') return;
+    const r = Number(info.resetsAt ?? info.resets_at);
+    state.rate_limit = {
+      status: String(info.status ?? 'unknown'), type: info.rateLimitType ?? info.type ?? null,
+      resets_at: Number.isFinite(r) && r > 0 ? new Date(r < 1e12 ? r * 1000 : r).toISOString() : null,
+    };
+    saveState();
+    publishUsage();
+  }
+  function noteUsage(agentId, usage) {
+    runsToday();
+    state.by_agent[agentId] = (state.by_agent[agentId] ?? 0) + 1;
+    const n = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.floor(Number(v)) : 0);
+    if (usage && typeof usage === 'object') {
+      state.tokens.input += n(usage.input_tokens);
+      state.tokens.output += n(usage.output_tokens);
+      state.tokens.cache_read += n(usage.cache_read_input_tokens);
+    }
+    saveState();
+    publishUsage();
+  }
+  function rosterAgent(agentId) {
+    try { return store.getRoster().agents.find((a) => a.agent_id === agentId) ?? null; } catch { return null; }
+  }
+  const fin = () => ({ finished_at: new Date().toISOString() });
 
   // ---------- tệp bảo vệ (F-01 tầng hai) ----------
   function hashProtected() {
@@ -209,7 +265,8 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
     return `Không có kết quả từ claude${tail ? `: ${tail}` : ''}`;
   }
 
-  function startRun({ key, kind, dept, prompt, sessionId, resume, cwd, taskId, goalId, onDone }) {
+  function startRun({ key, kind, dept, prompt, sessionId, resume, cwd, taskId, goalId, onDone, agentId = dept.agent, logTaskId = null }) {
+    const logCtx = { agent_id: agentId, task_id: logTaskId, session_id: resume || sessionId };
     let run;
     try {
       if (goalId) prepare(goalId); // kho git riêng + .claude/agents, skills: mỗi lượt chạy
@@ -232,6 +289,10 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
         }, cfg.keepEnv),
         timeoutMs: dept.max_minutes * cfg.minuteMs,
         platform: cfg.platform,
+        onEvent: (ev) => {
+          for (const en of eventToEntries(ev, { ...logCtx, session_id: ev.session_id ?? logCtx.session_id })) pushLog(en);
+          if (ev?.type === 'rate_limit_event' || ev?.rate_limit_info) noteRateEvent(ev.rate_limit_info ?? ev);
+        },
       });
     } catch (e) {
       run = Promise.resolve({ ok: false, exitCode: null, stderr: e.message, resultText: '', rateLimit: null });
@@ -243,8 +304,11 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
     state.runs++;
     if (run.child?.pid) state.pids[key] = { pid: run.child.pid, started: new Date().toISOString() };
     saveState();
+    publishUsage();
     run.then((res) => {
       if (active.get(key) === entry) active.delete(key);
+      noteUsage(agentId, res.usage);
+      if (!res.ok && !res.killed) logNow(logCtx, 'error', describe(res, dept));
       if (state.pids[key]?.pid === run.child?.pid) { delete state.pids[key]; saveState(); }
       if (stopped) return;
       try { onDone(res); } catch (e) { warn(`Lỗi xử lý kết quả ${key}:`, e.stack || e.message); }
@@ -346,6 +410,8 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
     const sid = resume || sessionId;
     store.registerSession(sid, { agent_id: task.agent, department: d.id, task_id: task.id });
     const patch = { status: 'running', error: null, resume_at: null };
+    if (!task.started_at) patch.started_at = new Date().toISOString();
+    if (task.finished_at) patch.finished_at = null;
     if (!resume) Object.assign(patch, { session_id: sessionId, attempts: task.attempts + 1 });
     const t = store.updateTask(task.id, patch);
     const ceo = ceoInfo();
@@ -353,14 +419,18 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
       resume ? `Tiếp tục ${t.id} sau quyết định ${resumeApprovals.map((a) => a.id).join(', ')}` : `${t.status === 'running' && task.status === 'needs_rework' ? 'Làm lại' : 'Nhận việc'} ${t.id}: ${t.title}`,
       resume ? undefined : { kind: 'handoff', from: ceo.agent_id, to: t.agent });
     const startedAt = Date.now() - 1000;
+    // P4: model của nhân viên (roster) ghi đè model của phòng; hồ sơ --agent vẫn là của phòng.
+    const runDept = { ...d, ...(rosterAgent(t.agent)?.model ? { model: rosterAgent(t.agent).model } : {}) };
     startRun({
-      key: `task:${t.id}`, kind: 'worker', dept: d, prompt, sessionId, resume, cwd, taskId: t.id, goalId: t.goal_id,
+      key: `task:${t.id}`, kind: 'worker', dept: runDept, prompt, sessionId, resume, cwd, taskId: t.id, goalId: t.goal_id,
+      agentId: t.agent, logTaskId: t.id,
       onDone: (res) => onWorkerDone(t.id, d, res, { startedAt, resume, resumeApprovals, cwd, sid }),
     });
   }
 
   function onWorkerDone(id, d, res, { startedAt, resume, resumeApprovals, cwd, sid }) {
     let t = store.getTask(id);
+    if (t.status === 'cancelled') return; // Chủ tịch đã hủy: không QA, không ghi kết quả
     if (resume) {
       // Ghi lại hành vi thật của --resume để L1 xác minh (guard so khớp approval theo session_id).
       if (res.sessionId && res.sessionId !== resume) log(`--resume ĐỔI session_id: ${resume} -> ${res.sessionId} (${id})`);
@@ -414,7 +484,7 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
 
   function failTask(t, msg, extra = {}) {
     expireLeftovers(t);
-    const n = store.updateTask(t.id, { ...extra, status: 'failed', error: cut(msg, 2000) });
+    const n = store.updateTask(t.id, { ...extra, ...fin(), status: 'failed', error: cut(msg, 2000) });
     emitTask(n, 'error', `${n.id} thất bại: ${msg}`);
   }
 
@@ -425,6 +495,7 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
     });
     emit({ agent_id: duringQa ? cfg.qaAgent : n.agent, department: duringQa ? (deptByAgent(cfg.qaAgent)?.id ?? 'qa') : n.department,
       status: 'rate_limited', task_id: n.id, detail: `Hạn mức: tạm dừng đến ${n.resume_at}` });
+    publishUsage();
   }
 
   // ---------- QA ----------
@@ -442,6 +513,7 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
       detail: `Chấm ${task.id}: ${task.title}`, link: { kind: 'report', from: task.agent, to: qd.agent } });
     startRun({
       key: `task:${task.id}`, kind: 'qa', dept: qdRun, sessionId, cwd, taskId: task.id, goalId: task.goal_id,
+      agentId: qd.agent, logTaskId: task.id,
       prompt: (() => {
         const files = listFiles(cwd);
         // L4: dữ kiện đo sẵn để QA không phải đi tìm (phê duyệt, remote, số từ)
@@ -476,10 +548,10 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
     const qa = { verdict: parsed.verdict, notes: parsed.notes };
     emit({ agent_id: qd.agent, department: qd.id, status: 'idle', task_id: id, detail: `QA ${id}: ${parsed.verdict}` });
     if (parsed.verdict === 'pass') {
-      const n = store.updateTask(id, { status: 'done', qa, error: null });
+      const n = store.updateTask(id, { ...fin(), status: 'done', qa, error: null });
       const summary = cut(readResult(n).split('\n').find((l) => l.trim()) ?? '', 200);
       try {
-        store.appendMemory(n.agent, `- ${new Date().toISOString().slice(0, 10)} ${n.id} ${cut(n.title, 100)}: ${summary || 'đạt QA'}`);
+        store.appendMemory(n.agent, `${new Date().toISOString().slice(0, 10)} ${n.id}: ${cut(n.title, 100)} → ${redactLine(summary) || 'đạt QA'}`);
       } catch (e) { warn('Không ghi được bộ nhớ:', e.message); }
       const ceo = ceoInfo();
       emitTask(n, 'done', `${n.id} đạt QA`, { kind: 'report', from: n.agent, to: ceo.agent_id });
@@ -498,9 +570,12 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
       try { t = store.getTask(a.task_id); } catch { return; }
       if (t.status !== 'running' || active.get(`task:${t.id}`)?.kind !== 'worker') return;
       const n = store.updateTask(t.id, { status: 'waiting_approval' });
+      logNow({ agent_id: n.agent, task_id: n.id, session_id: n.session_id }, 'approval', `Chờ duyệt ${a.id}: ${a.action.summary}`);
       emitTask(n, 'waiting_approval', `Chờ duyệt ${a.id}: ${a.action.summary}`,
         { kind: 'approval_request', from: n.agent, to: CHAIRMAN });
     } else if (a.status === 'approved' || a.status === 'rejected') {
+      logNow({ agent_id: a.agent_id, task_id: a.task_id ?? null, session_id: a.session_id ?? null }, 'approval',
+        `${a.status === 'approved' ? 'Đã duyệt' : 'Đã từ chối'} ${a.id}: ${a.action.summary}`);
       schedule();
     }
   }
@@ -520,6 +595,29 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
     reResume.delete(t.id);
     if (decided.length) return decided;
     return again ? 'qa' : null; // chạy tiếp thêm mà mọi phê duyệt đã được dùng: sang QA
+  }
+
+  // ---------- việc đổi trạng thái từ bên ngoài (Chủ tịch hủy / thử lại / giao trực tiếp) ----------
+  function onTaskEvent(t) {
+    if (!t || typeof t !== 'object') return;
+    if (t.status === 'cancelled') {
+      const e = active.get(`task:${t.id}`);
+      if (e) { log(`${t.id}: bị hủy, dừng tiến trình`); e.run.kill(); }
+      if (!t.finished_at) {
+        try { store.updateTask(t.id, fin()); } catch (err) { warn(`Không đặt finished_at cho ${t.id}:`, err.message); }
+      }
+      try { expireLeftovers(store.getTask(t.id)); } catch { /* việc đã biến mất */ }
+      publishUsage();
+      schedule();
+    } else if (t.status === 'queued') {
+      // Thử lại việc của mục tiêu đã kết thúc: mở lại mục tiêu để dispatcher thấy việc.
+      try {
+        const g = store.getGoal(t.goal_id);
+        if (TERMINAL.has(g.status)) store.updateGoal(g.id, { status: 'running', error: null });
+      } catch { /* không có mục tiêu */ }
+      publishUsage();
+      schedule();
+    }
   }
 
   // ---------- dispatcher ----------
@@ -548,7 +646,7 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
         if (t.status !== 'queued' && t.status !== 'blocked') continue;
         const bad = t.depends_on.map((id) => byId.get(id)).find((x) => x && (x.status === 'failed' || x.status === 'cancelled'));
         if (bad) {
-          const n = store.updateTask(t.id, { status: 'cancelled', error: `Việc phụ thuộc ${bad.id} ${bad.status === 'failed' ? 'thất bại' : 'bị hủy'}` });
+          const n = store.updateTask(t.id, { ...fin(), status: 'cancelled', error: `Việc phụ thuộc ${bad.id} ${bad.status === 'failed' ? 'thất bại' : 'bị hủy'}` });
           emitTask(n, 'idle', `Hủy ${n.id}: ${n.error}`);
           changed = true;
         }
@@ -626,7 +724,11 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
 
     // 4. Giao việc: ưu tiên việc đang dở (QA, phê duyệt, làm lại), rồi đến việc mới đủ phụ thuộc.
     const running = new Set(store.listGoals().filter((g) => g.status === 'running').map((g) => g.id));
-    const tasks = store.listTasks().filter((t) => running.has(t.goal_id));
+    // P4: ưu tiên high > normal > low, cùng mức thì cũ trước (sort ổn định theo created_at).
+    const rank = (t) => PRIORITY_RANK[t.priority ?? 'normal'] ?? 1;
+    const tasks = store.listTasks().filter((t) => running.has(t.goal_id))
+      .sort((a, b) => rank(a) - rank(b) || String(a.created_at).localeCompare(String(b.created_at)));
+    const disabled = new Set((() => { try { return store.getRoster().agents.filter((a) => a.enabled === false).map((a) => a.agent_id); } catch { return []; } })());
     const byId = new Map(store.listTasks().map((t) => [t.id, t]));
     for (const pass of [1, 2]) {
       for (const t of tasks) {
@@ -645,7 +747,7 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
             } else if (a) startWorker(cur, a);
             else store.updateTask(cur.id, { status: 'queued' }); // không còn phê duyệt nào để chờ
           }
-        } else if (cur.status === 'queued' && depsDone(cur, byId)) {
+        } else if (cur.status === 'queued' && depsDone(cur, byId) && !disabled.has(cur.agent)) {
           startWorker(cur);
         }
       }
@@ -680,6 +782,7 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
         if (type === 'status' && payload?.source === 'hook' && payload.session_id) hookSessions.add(payload.session_id);
         else if (type === 'goal' && payload?.status === 'new') schedule();
         else if (type === 'approval') onApproval(payload);
+        else if (type === 'task') onTaskEvent(payload);
       });
       schedule();
     },
