@@ -27,6 +27,7 @@
   "quality_gate": [
     "Bảng chi phí có đơn vị, số lượng, đơn giá và tổng",
     "Mọi phép tính kiểm lại được",
+    "Đơn giá chưa có nguồn phải ghi nhãn \"giả định\" kèm cơ sở; không trình bày dữ kiện bịa như thật",
     "Ghi rõ giả định và là bản nháp chờ Chủ tịch duyệt"
   ]
 }
