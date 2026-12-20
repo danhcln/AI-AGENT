@@ -3,10 +3,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { mkdtempSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { classify, decide } from '../../integration/guard.mjs';
 
 const ROOT = 'E:\\AI_AGENT';
 const CWD = 'E:\\AI_AGENT\\workspace\\G-20261220-01';
+// decide() ghi dấu vết guard vào <COMPANY_ROOT>/data/guard-seen: dùng thư mục tạm, không làm bẩn repo.
+const TMP_ROOT = mkdtempSync(join(tmpdir(), 'qa-guard-'));
+const TMP_CWD = join(TMP_ROOT, 'workspace', 'G-20261220-01');
+mkdirSync(TMP_CWD, { recursive: true });
 const bash = (command, opts = {}) => classify({ tool_name: 'Bash', tool_input: { command }, cwd: CWD }, { root: ROOT, taskScoped: true, ...opts });
 const write = (file_path, opts = {}) => classify({ tool_name: 'Write', tool_input: { file_path }, cwd: CWD }, { root: ROOT, taskScoped: true, ...opts });
 
@@ -51,23 +58,23 @@ test('guard: thiếu COMPANY_TOKEN thì không can thiệp (phiên của Chủ t
 });
 
 test('guard fail closed: máy chủ không trả lời / trả lỗi / chậm thì chặn', async () => {
-  const payload = { tool_name: 'Bash', tool_input: { command: 'git push' }, session_id: 's', cwd: CWD };
+  const payload = { tool_name: 'Bash', tool_input: { command: 'git push' }, session_id: 's', cwd: TMP_CWD };
   // Cổng không có ai nghe.
-  const dead = await decide(payload, { env: { COMPANY_TOKEN: 't', COMPANY_PORT: '1', COMPANY_ROOT: ROOT, COMPANY_TASK_ID: 'T-1' } });
+  const dead = await decide(payload, { env: { COMPANY_TOKEN: 't', COMPANY_PORT: '1', COMPANY_ROOT: TMP_ROOT, COMPANY_TASK_ID: 'T-1' } });
   assert.equal(dead.hookSpecificOutput.permissionDecision, 'deny');
   // Máy chủ trả 500, rồi trả JSON lạ.
   for (const reply of [[500, '{}'], [200, '{"decision":"maybe"}'], [200, 'not json']]) {
     const srv = createServer((req, res) => { res.writeHead(reply[0]); res.end(reply[1]); });
     await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
-    const r = await decide(payload, { env: { COMPANY_TOKEN: 't', COMPANY_PORT: String(srv.address().port), COMPANY_ROOT: ROOT, COMPANY_TASK_ID: 'T-1' } });
+    const r = await decide(payload, { env: { COMPANY_TOKEN: 't', COMPANY_PORT: String(srv.address().port), COMPANY_ROOT: TMP_ROOT, COMPANY_TASK_ID: 'T-1' } });
     srv.close();
     assert.equal(r.hookSpecificOutput.permissionDecision, 'deny', JSON.stringify(reply));
   }
 });
 
 test('guard: quy tắc hỏng thì chặn, không cho qua', async () => {
-  const r = await decide({ tool_name: 'Bash', tool_input: { command: 'ls' }, cwd: CWD },
-    { env: { COMPANY_TOKEN: 't', COMPANY_ROOT: ROOT }, rules: { broken: true } });
+  const r = await decide({ tool_name: 'Bash', tool_input: { command: 'ls' }, cwd: TMP_CWD },
+    { env: { COMPANY_TOKEN: 't', COMPANY_ROOT: TMP_ROOT }, rules: { broken: true } });
   assert.equal(r.hookSpecificOutput.permissionDecision, 'deny');
 });
 
