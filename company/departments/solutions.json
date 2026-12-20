@@ -5,8 +5,8 @@
   "agent": "solutions",
   "model": "sonnet",
   "effort": "medium",
-  "max_turns": 25,
-  "max_minutes": 25,
+  "max_turns": 18,
+  "max_minutes": 20,
   "tools": [
     "Read",
     "Grep",
@@ -16,7 +16,10 @@
   ],
   "deny": [
     "Bash",
-    "WebFetch"
+    "WebFetch",
+    "Agent",
+    "Task",
+    "WebSearch"
   ],
   "skills": [
     "handoff"

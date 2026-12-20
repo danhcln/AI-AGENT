@@ -3,10 +3,10 @@
   "name": "Kinh doanh",
   "role": "Tìm hiểu nhu cầu khách hàng, xác định cơ hội và chuẩn bị nội dung chốt hợp đồng",
   "agent": "sales",
-  "model": "sonnet",
+  "model": "haiku",
   "effort": "medium",
-  "max_turns": 20,
-  "max_minutes": 20,
+  "max_turns": 12,
+  "max_minutes": 15,
   "tools": [
     "Read",
     "Grep",
@@ -16,7 +16,10 @@
   ],
   "deny": [
     "Bash",
-    "WebFetch"
+    "WebFetch",
+    "Agent",
+    "Task",
+    "WebSearch"
   ],
   "skills": [
     "handoff"

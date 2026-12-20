@@ -77,7 +77,7 @@ test('F-07: prompt người làm vừa giới hạn dòng lệnh Windows (32 767
   assert.ok(cmdline.length < 32767, `dòng lệnh dài ${cmdline.length}`);
 });
 
-test('F-13: mọi phòng ban chặn Agent/Task (agent con tốn hạn mức, ngoài kiểm soát)', { todo: 'F-13 (Agent Designer)' }, () => {
+test('F-13: mọi phòng ban chặn Agent/Task (agent con tốn hạn mức, ngoài kiểm soát)', () => {
   const dir = join(ROOT, 'company', 'departments');
   for (const f of readdirSync(dir)) {
     const d = JSON.parse(readFileSync(join(dir, f), 'utf8'));

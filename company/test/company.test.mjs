@@ -10,9 +10,9 @@ const depts = deptFiles.map((f) => ({ f, d: JSON.parse(read(`company/departments
 const roster = JSON.parse(read('company/roster.json'));
 
 function frontmatter(text) {
-  const m = /^---\n([\s\S]*?)\n---\n/.exec(text);
+  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(text);
   assert.ok(m, 'thiếu frontmatter');
-  return Object.fromEntries(m[1].split('\n').map((l) => [l.slice(0, l.indexOf(':')).trim(), l.slice(l.indexOf(':') + 1).trim()]));
+  return Object.fromEntries(m[1].split(/\r?\n/).map((l) => [l.slice(0, l.indexOf(':')).trim(), l.slice(l.indexOf(':') + 1).trim()]));
 }
 
 test('có đúng 10 phòng ban, tên file khớp id, đúng schema', () => {

@@ -1,7 +1,7 @@
 ---
 name: sales
 description: Tìm hiểu nhu cầu khách hàng, xác định cơ hội và chuẩn bị nội dung chốt hợp đồng
-model: sonnet
+model: haiku
 tools: Read, Grep, Glob, Write, Edit
 memory: project
 ---

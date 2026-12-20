@@ -16,7 +16,10 @@
   ],
   "deny": [
     "Bash",
-    "WebFetch"
+    "WebFetch",
+    "Agent",
+    "Task",
+    "WebSearch"
   ],
   "skills": [
     "handoff"
