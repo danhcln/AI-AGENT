@@ -40,7 +40,19 @@ export function waitsForApproval(text) {
 
 // Trả về { plan, order } hoặc { errors: [...] }. order: các key theo thứ tự tô-pô (phụ thuộc đứng trước).
 // readOnly: id các phòng chỉ đọc (QA): không giao việc được vì không ghi được sản phẩm (L3).
-export function validatePlan(text, departmentIds, { maxTasks = 8, readOnly = [] } = {}) {
+// L4: việc đòi git hay chạy lệnh mà giao cho phòng không chạy được lệnh thì không thể đạt.
+const NEEDS_COMMANDS = /\bgit\b|\bcommit\b|\bpush\b|ls-remote|chạy lệnh|chạy (?:kiểm thử|thử nghiệm|test)|\bnpm\s+(?:test|run)|node --test/i;
+export function needsCommands(text) {
+  return NEEDS_COMMANDS.test(String(text ?? ''));
+}
+// L4: tiêu chí không đo được bằng cách đọc file.
+const UNMEASURABLE = /\bA4\b|vừa (?:một|1) trang|ngắn gọn|chuyên nghiệp|hấp dẫn|thuyết phục|dễ hiểu|đẹp mắt|chất lượng cao/i;
+export function unmeasurable(text) {
+  return String(text ?? '').match(UNMEASURABLE)?.[0] ?? null;
+}
+
+// noShell: id các phòng không chạy được lệnh (không có Bash/PowerShell).
+export function validatePlan(text, departmentIds, { maxTasks = 8, readOnly = [], noShell = [] } = {}) {
   const { value, error } = extractJson(text);
   if (error) return { errors: [error] };
   const errors = check('plan', value);
@@ -56,6 +68,13 @@ export function validatePlan(text, departmentIds, { maxTasks = 8, readOnly = [] 
     } else if (!deps.has(t.department)) errors.push(`Việc "${t.key}": không có phòng ban "${t.department}"`);
     if (waitsForApproval(t.brief) || waitsForApproval(t.done_when)) {
       errors.push(`Việc "${t.key}": không được thêm điều kiện chờ Chủ tịch duyệt/xác nhận vào brief hay done_when; giao thẳng hành động, hệ thống tự hỏi Chủ tịch`);
+    }
+    if (noShell.includes(t.department) && (needsCommands(t.done_when) || needsCommands(t.brief))) {
+      errors.push(`Việc "${t.key}": phòng "${t.department}" không chạy được lệnh nên không làm được git/commit/push/chạy lệnh; chỉ yêu cầu file, hoặc giao phần đó cho phòng có nhãn [CHẠY ĐƯỢC LỆNH]`);
+    }
+    const vague = unmeasurable(t.done_when);
+    if (vague) {
+      errors.push(`Việc "${t.key}": done_when có tiêu chí không đo được ("${vague}"); chỉ ghi điều kiểm được bằng cách đọc file hoặc kết quả git`);
     }
     if (mentionsExitCode(t.done_when)) {
       errors.push(`Việc "${t.key}": done_when không được dựa vào mã thoát (Bash không hiện mã thoát khi thành công); dùng bằng chứng quan sát được như nội dung file, đầu ra lệnh lưu vào file, nhánh trên remote`);
