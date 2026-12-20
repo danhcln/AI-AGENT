@@ -75,3 +75,22 @@ export function statusCounts(state) {
   }
   return counts;
 }
+
+// Thông báo cấp hệ thống hiện trên đầu trang (L5: chạm trần lượt chạy trong ngày khó nhận ra).
+// Chuỗi khớp DAILY_BUDGET trong orchestrator/index.mjs (văn phòng không nhập mã orchestrator).
+export const DAILY_BUDGET_PREFIX = 'Đạt ngân sách lượt chạy trong ngày';
+
+// -> [{ kind: 'budget' | 'rate_limited', agent_id, text }], thông báo trần ngày đứng đầu.
+export function systemNotices(state) {
+  const out = [];
+  for (const [id, ev] of Object.entries(state.agents ?? {})) {
+    if (ev?.status !== 'rate_limited' || ev.source !== 'orchestrator') continue;
+    const detail = String(ev.detail ?? '');
+    if (detail.startsWith(DAILY_BUDGET_PREFIX)) {
+      out.unshift({ kind: 'budget', agent_id: id, text: `Đã chạm trần lượt chạy hôm nay ${detail.slice(DAILY_BUDGET_PREFIX.length).trim() || '.'}`.trim() });
+    } else {
+      out.push({ kind: 'rate_limited', agent_id: id, text: `Hết hạn mức Claude (${id}). ${detail}`.trim() });
+    }
+  }
+  return out;
+}

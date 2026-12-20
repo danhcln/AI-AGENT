@@ -1,5 +1,5 @@
 import { createScene } from './scene.js';
-import { createState, loadSnapshot, applyEvent, pendingApprovals, sortedGoals, tasksByGoal, agentStatus, statusCounts } from './state.mjs';
+import { createState, loadSnapshot, applyEvent, pendingApprovals, sortedGoals, tasksByGoal, agentStatus, statusCounts, systemNotices } from './state.mjs';
 import { STATUSES, STATUS_KEYS, statusInfo, APPROVAL_STATUS_LABELS, TASK_STATUS_LABELS, GOAL_STATUS_LABELS } from './status.mjs';
 import { parseQuery, resolveToken, reconnectDelay, stripToken } from './config.mjs';
 
@@ -37,7 +37,11 @@ function syncScene(prevAgents) {
 
 function render() {
   syncScene();
-  renderChips(); renderDetail(); renderApprovals(); renderGoals(); renderSummary();
+  renderChips(); renderDetail(); renderApprovals(); renderGoals(); renderSummary(); renderNotices();
+}
+
+function renderNotices() {
+  $('notice').innerHTML = systemNotices(state).map((n) => `<div class="note ${esc(n.kind)}">${esc(n.text)}</div>`).join('');
 }
 
 function renderSummary() {

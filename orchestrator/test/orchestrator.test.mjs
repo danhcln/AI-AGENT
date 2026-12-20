@@ -9,7 +9,7 @@ import { createBackend } from '../../backend/index.mjs';
 import { mapHook } from '../../integration/hook-mapper.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { realpathSync } from 'node:fs';
-import { createOrchestrator, DAILY_BUDGET, GUARD_MISSING, HOOK_MISSING, TAMPERED } from '../index.mjs';
+import { createOrchestrator, BUDGET_RESET, DAILY_BUDGET, GUARD_MISSING, HOOK_MISSING, TAMPERED } from '../index.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, '..', '..');
@@ -485,6 +485,15 @@ test('maxRunsPerDay: đạt ngưỡng thì dừng giao việc, phát rate_limite
   assert.equal(s.store.listTasks({ status: 'qa_review' }).length, 1);
   const st = JSON.parse(readFileSync(join(s.root, 'data', 'orchestrator', 'state.json'), 'utf8'));
   assert.equal(st.runs, 2);
+  const capped = s.events.find((e) => e.type === 'status' && e.payload.detail?.startsWith(DAILY_BUDGET));
+  assert.equal(capped.payload.agent_id, 'ceo');
+  assert.match(capped.payload.detail, /2\/2 lượt/);
+  assert.match(capped.payload.detail, /sau 0 giờ/);
+  // Qua nửa đêm: ngân sách làm mới, phát idle để văn phòng gỡ thông báo, việc chạy tiếp.
+  s.orch._forceNewDay();
+  await waitFor(() => s.events.some((e) => e.type === 'status' && e.payload.agent_id === 'ceo'
+    && e.payload.status === 'idle' && e.payload.detail?.startsWith(BUDGET_RESET)), 5000, 'làm mới ngân sách');
+  await waitFor(() => s.calls().length >= 3, 5000, 'QA chạy tiếp');
   await s.close();
 });
 
@@ -571,16 +580,15 @@ test('L3: CEO giao việc cho phòng chỉ đọc (QA) → bị nhắc sửa', a
   await s.close();
 });
 
-test('L3: phê duyệt bị thay bằng lệnh hơi khác → nêu lại một lần, cho bỏ qua, rồi hết hiệu lực khi việc kết thúc', async () => {
+test('L5: phê duyệt push bị thay bằng lệnh push khác cùng đích → không hỏi lại, nhắc chạy đúng lệnh đã duyệt', async () => {
   const a = { tool_name: 'Bash', tool_input: { command: 'git push origin main' } };
   const b = { tool_name: 'Bash', tool_input: { command: 'git push -u origin main' } };
   const s = await setup({
     ceo: [{ result: JSON.stringify(plan([ptask('a', 'engineering')])) }],
     engineering: [
       { guard: a, result: 'chờ duyệt' },
-      { guard: b, result: 'chờ duyệt lệnh mới' }, // agent đổi lệnh: yêu cầu mới, yêu cầu cũ vẫn approved
-      { guard: b, result: 'Đã push' },
-      { result: 'Mục đích đã đạt, bỏ qua' }, // chạy thêm vì A còn approved; agent bỏ qua
+      { guard: b, result: 'lệnh khác bị chặn' }, // agent đổi lệnh: KHÔNG tạo yêu cầu mới, A vẫn approved
+      { guard: a, result: 'Đã push' }, // chạy thêm vì A chưa dùng: chạy đúng lệnh đã duyệt
     ],
     qa: [PASS],
   });
@@ -588,23 +596,19 @@ test('L3: phê duyệt bị thay bằng lệnh hơi khác → nêu lại một l
   s.store.expireApproval = (id) => { expired.push(id); };
   await s.orch.start();
   const g = s.store.createGoal('Mục tiêu');
-  const decideNext = async () => {
-    await waitFor(() => s.store.listApprovals({ status: 'pending' }).length === 1 && s.orch._state().active.length === 0, 10_000, 'chờ duyệt');
-    const id = s.store.listApprovals({ status: 'pending' })[0].id;
-    s.store.decideApproval(id, 'approve', 'chu-tich');
-    return id;
-  };
-  const idA = await decideNext();
-  const idB = await decideNext();
+  await waitFor(() => s.store.listApprovals({ status: 'pending' }).length === 1 && s.orch._state().active.length === 0, 10_000, 'chờ duyệt');
+  const idA = s.store.listApprovals({ status: 'pending' })[0].id;
+  s.store.decideApproval(idA, 'approve', 'chu-tich');
   await waitFor(() => goalDone(s, g.id), 10_000, 'goal xong');
   assert.equal(s.store.getTask(s.store.getGoal(g.id).task_ids[0]).status, 'done');
   const work = s.calls().filter((c) => c.agent === 'engineering');
-  assert.equal(work.length, 4); // không chạy thêm lần thứ hai cho A
-  assert.ok(work[3].prompt.includes(idA) && !work[3].prompt.includes(idB));
-  assert.match(work[3].prompt, /đã đạt được rồi.*bỏ qua/);
-  assert.equal(s.store.getApproval(idB).status, 'consumed');
-  assert.deepEqual(expired, [idA]);
-  assert.ok(s.logs.some((l) => l.includes(`${idA} (approved) hết hiệu lực`)));
+  assert.equal(work.length, 3);
+  assert.deepEqual([work[1].guard.decision, work[2].guard.decision], ['deny', 'allow']);
+  assert.match(work[1].guard.reason, new RegExp(`${idA}.*Chạy lại đúng lệnh đó`));
+  assert.ok(work[2].prompt.includes(idA));
+  assert.equal(s.store.listApprovals().length, 1, 'chỉ hỏi duyệt một lần');
+  assert.equal(s.store.getApproval(idA).status, 'consumed');
+  assert.deepEqual(expired, []);
   await s.close();
 });
 

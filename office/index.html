@@ -36,6 +36,10 @@
   #chips { display:flex; gap:8px; overflow-x:auto; padding-bottom:2px; }
   .chip { flex:0 0 auto; font:inherit; font-size:12px; display:flex; flex-direction:column; align-items:flex-start; gap:2px; padding:7px 10px; background:var(--card); border:1px solid var(--line); border-radius:12px; cursor:pointer; color:var(--ink); min-width:104px; }
   .chip.sel { outline:2px solid var(--ink); } .chip .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:5px; } .chip .st { font-weight:600; }
+  #notice { position:fixed; z-index:3; left:50%; transform:translateX(-50%); top:48px; max-width:min(640px,calc(100vw - 24px)); display:flex; flex-direction:column; gap:6px; }
+  #notice:empty { display:none; }
+  .note { font-size:13px; padding:8px 12px; border-radius:10px; background:#cffafe; border:1px solid #06b6d4; color:#0e3a47; box-shadow:0 4px 12px rgba(15,23,42,.12); }
+  .note.budget { background:#fef3c7; border-color:#f59e0b; color:#5b3a00; font-weight:600; }
   #msg { position:fixed; z-index:4; left:14px; top:44px; font-size:12px; color:#b91c1c; }
 </style>
 </head>
@@ -48,6 +52,7 @@
   <button class="tb" id="btn-ap">Chờ duyệt<b id="apcount"></b></button>
 </div>
 <div id="msg"></div>
+<div id="notice" role="status" aria-live="polite"></div>
 <div class="panel" id="p-ap"><h3>Yêu cầu chờ Chủ tịch duyệt</h3><div id="aplist"></div></div>
 <div class="panel" id="p-goal"><h3>Mục tiêu và công việc</h3>
   <form class="goalform" id="goalform"><input id="goaltext" maxlength="4000" placeholder="Nhập mục tiêu mới…" autocomplete="off"><button type="submit">Giao việc</button></form>

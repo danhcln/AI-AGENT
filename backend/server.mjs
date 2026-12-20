@@ -20,6 +20,31 @@ const MAX_SSE_CLIENTS = 16;
 const MAX_SSE_BACKLOG = 1024 * 1024; // byte chưa gửi được: quá ngưỡng thì đóng kết nối chậm
 const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; object-src 'none'; frame-ancestors 'none'";
 
+// Cùng mẫu với quy tắc git-push trong integration/risky-actions.json.
+const PUSH_RE = /\bgit\b[^|;&]*\bpush\b/i;
+const isShell = (tool) => tool === 'Bash' || tool === 'PowerShell';
+
+// Đích của lệnh push: { remote, refs }. Không ghi remote thì là origin; không ghi ref (refs rỗng) là nhánh hiện tại.
+export function pushTarget(command) {
+  const seg = String(command ?? '').split(/&&|\|\||[;|&\r\n]/).find((x) => PUSH_RE.test(x));
+  if (!seg) return null;
+  const words = seg.trim().split(/\s+/).map((w) => w.replace(/^["']|["']$/g, ''));
+  const i = words.findIndex((w) => w.toLowerCase() === 'push');
+  const args = words.slice(i + 1).filter((w) => w && !w.startsWith('-'));
+  const remote = (args[0] ?? 'origin').toLowerCase();
+  const refs = args.slice(1).map((r) => {
+    const dst = r.replace(/^\+/, '').split(':').pop();
+    return dst.replace(/^refs\/(?:heads|tags)\//, '');
+  }).filter(Boolean);
+  return { remote, refs };
+}
+// Cùng remote và (một bên không ghi ref, hoặc có ref chung) thì coi là cùng một lần push.
+function sameTarget(a, b) {
+  if (!a || !b || a.remote !== b.remote) return false;
+  if (!a.refs.length || !b.refs.length) return true;
+  return a.refs.some((r) => b.refs.includes(r));
+}
+
 class HttpError extends Error {
   constructor(status, message) {
     super(message);
@@ -140,6 +165,15 @@ export function createHttpServer({ backend, officeDir, mapHook }) {
     req.on('close', client.close);
   }
 
+  // Yêu cầu push còn hiệu lực (đang chờ, hoặc đã duyệt chưa chạy) của cùng việc (không có việc: cùng phiên),
+  // khác lệnh nhưng cùng đích (remote + nhánh).
+  function openPushApproval(taskId, sessionId, fp, target) {
+    return store.listApprovals().find((a) => (a.status === 'pending' || a.status === 'approved')
+      && a.action.fingerprint !== fp
+      && (taskId ? a.task_id === taskId : a.session_id === sessionId)
+      && isShell(a.action.tool_name) && sameTarget(target, pushTarget(a.action.summary))) ?? null;
+  }
+
   async function route(req, res, url) {
     const { pathname } = url;
     const m = req.method;
@@ -185,6 +219,18 @@ export function createHttpServer({ backend, officeDir, mapHook }) {
       const used = store.consumeApproval({ session_id: b.session_id, fingerprint: fp });
       if (used) return sendJson(res, 200, { decision: 'allow', approval_id: used.id, reason: `Đã được Chủ tịch duyệt (${used.id})` });
       const info = store.lookupSession(b.session_id);
+      // L5: mỗi lần push chỉ hỏi duyệt một lần. Việc đã có một yêu cầu push đang chờ hoặc đã duyệt mà chưa chạy
+      // thì không tạo yêu cầu push thứ hai; trả lại mã cũ để agent dừng (đang chờ) hoặc chạy đúng lệnh đã duyệt.
+      const target = isShell(b.tool_name) ? pushTarget(input.command) : null;
+      if (target) {
+        const prev = openPushApproval(info?.task_id ?? null, b.session_id, fp, target);
+        if (prev) {
+          const reason = prev.status === 'pending'
+            ? `Đã có yêu cầu push ${prev.id} đang chờ Chủ tịch duyệt; không gửi lệnh push khác, kết thúc lượt và chờ quyết định`
+            : `Chủ tịch đã duyệt push ${prev.id} cho đúng lệnh: ${prev.action.summary}. Chạy lại đúng lệnh đó, không đổi lệnh`;
+          return sendJson(res, 200, { decision: 'deny', approval_id: prev.id, reason });
+        }
+      }
       const a = store.createApproval({
         task_id: info?.task_id ?? null, agent_id: info?.agent_id ?? 'ceo', session_id: b.session_id,
         tool_name: b.tool_name, tool_input: input, reason: b.reason ?? '',
