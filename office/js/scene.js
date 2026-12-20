@@ -64,11 +64,21 @@ export function createScene(canvas, { onSelect } = {}) {
     camera.lookAt(target);
   }
 
+  // Khoảng cách camera vừa đủ để thấy cả bề rộng sàn (kể cả nhãn ở bàn rìa) theo tỉ lệ khung hình.
+  let userZoomed = false;
+  function fitDistance() {
+    const halfW = floorDims.w / 2 + 2.2;
+    const halfD = floorDims.d / 2 + 2;
+    const tanV = Math.tan((camera.fov * Math.PI) / 360);
+    const tanH = tanV * camera.aspect;
+    return Math.max(10, (halfW / tanH) * 1.05, (halfD / tanV) * 0.9);
+  }
   function resize() {
     const w = canvas.clientWidth || window.innerWidth, h = canvas.clientHeight || window.innerHeight;
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    if (!userZoomed) { orbit.dist = fitDistance(); placeCamera(); }
   }
 
   function clearWorld() {
@@ -110,7 +120,7 @@ export function createScene(canvas, { onSelect } = {}) {
     g.add(person);
 
     const label = labelSprite(d.display_name, d.title || d.department);
-    label.position.set(0, 3.3, 1.4);
+    label.position.set(0, 3.3 + (d.desk % 2 ? 0.65 : 0), 1.4);
     g.add(label);
     for (const m of [body, head, top]) m.userData.agent_id = d.agent_id;
     world.add(g);
@@ -128,7 +138,8 @@ export function createScene(canvas, { onSelect } = {}) {
     const wall = new THREE.Mesh(new THREE.BoxGeometry(floorDims.w + 2, 4, 0.2), std('#f8fafc'));
     wall.position.set(0, 2, -(floorDims.d / 2 + 1)); world.add(wall);
     for (const d of desks) buildDesk(d);
-    orbit.dist = Math.max(16, Math.max(floorDims.w * 0.95, floorDims.d * 1.5));
+    userZoomed = false;
+    orbit.dist = fitDistance();
     placeCamera();
   }
 
@@ -180,6 +191,7 @@ export function createScene(canvas, { onSelect } = {}) {
   });
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
+    userZoomed = true;
     orbit.dist = Math.min(50, Math.max(8, orbit.dist * (1 + Math.sign(e.deltaY) * 0.08)));
     placeCamera();
   }, { passive: false });

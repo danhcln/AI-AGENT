@@ -55,8 +55,15 @@ export function tasksByGoal(state, goalId) {
     .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || a.id.localeCompare(b.id));
 }
 
+// Agent có Approval `pending` luôn hiện `waiting_approval`, cho đến khi Chủ tịch quyết định;
+// sự kiện `working` đến muộn của cùng agent không được ghi đè.
+export function hasPendingApproval(state, agentId) {
+  return Object.values(state.approvals).some((a) => a.agent_id === agentId && a.status === 'pending');
+}
+
 // Trạng thái hiện tại của một agent trong roster (chưa có sự kiện thì ngoại tuyến).
 export function agentStatus(state, agentId) {
+  if (hasPendingApproval(state, agentId)) return 'waiting_approval';
   return state.agents[agentId]?.status ?? 'offline';
 }
 
