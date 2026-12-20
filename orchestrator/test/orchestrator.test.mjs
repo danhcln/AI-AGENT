@@ -7,7 +7,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createBackend } from '../../backend/index.mjs';
 import { mapHook } from '../../integration/hook-mapper.mjs';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { createOrchestrator, DAILY_BUDGET, GUARD_MISSING, HOOK_MISSING, TAMPERED } from '../index.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -83,6 +84,7 @@ test('kế hoạch hợp lệ (có khối ```json) → chạy đúng thứ tự 
     engineering: [{ result: 'Đã viết c.md', writeFiles: { 'c.md': '# C' } }],
     qa: [PASS],
   });
+  cpSync(join(repo, '.claude', 'agents'), join(s.root, '.claude', 'agents'), { recursive: true });
   rmSync(join(s.root, 'data', 'token')); // F-02: orchestrator không bao giờ đọc data/token
   process.env.ANTHROPIC_API_KEY = 'khong-duoc-lo';
   process.env.CLAUDECODE = '1';
@@ -99,6 +101,15 @@ test('kế hoạch hợp lệ (có khối ```json) → chạy đúng thứ tự 
   assert.deepEqual(tasks[2].depends_on, [tasks[1].id]);
   assert.ok(tasks.every((t) => t.status === 'done' && t.qa.verdict === 'pass' && t.attempts === 1));
   assert.deepEqual(tasks[0].deliverables, ['a.md']);
+  // L3: kho git riêng của mục tiêu, remote mặc định là kho bare cục bộ, agent được chép vào workspace
+  const ws = join(s.root, 'workspace', g.id);
+  const git = (...a) => execFileSync('git', ['-C', ws, ...a], { encoding: 'utf8' }).trim();
+  assert.equal(realpathSync(git('rev-parse', '--show-toplevel')), realpathSync(ws));
+  assert.equal(git('remote', 'get-url', 'origin'), join(s.root, 'data', 'remotes', `${g.id}.git`));
+  assert.ok(existsSync(join(s.root, 'data', 'remotes', `${g.id}.git`, 'HEAD')));
+  assert.ok(existsSync(join(ws, '.claude', 'agents', 'ceo.md')));
+  assert.equal(git('config', 'user.name'), 'AI Solutions');
+  assert.match(readFileSync(join(ws, '.git', 'info', 'exclude'), 'utf8'), /\.claude\/\n\.orchestrator\//);
 
   const calls = s.calls();
   assert.deepEqual(calls.filter((c) => c.agent !== 'qa').map((c) => c.agent), ['ceo', 'rnd', 'solutions', 'engineering']);
@@ -123,6 +134,7 @@ test('kế hoạch hợp lệ (có khối ```json) → chạy đúng thứ tự 
   }
   const ceoCall = calls[0];
   assert.match(ceoCall.prompt, /engineering: /); // danh sách phòng ban có trong prompt
+  assert.doesNotMatch(ceoCall.prompt, /^- qa: /m); // L3: phòng chỉ đọc không được giao việc
   const eng = calls.find((c) => c.agent === 'engineering');
   assert.equal(eng.task_id, tasks[2].id);
   delete process.env.ANTHROPIC_API_KEY;
@@ -529,5 +541,57 @@ test('L2: yêu cầu đã duyệt mà agent không bao giờ làm → chạy th�
   await waitFor(() => goalDone(s, g.id), 10_000, 'goal xong');
   assert.equal(s.calls().filter((c) => c.agent === 'engineering').length, 3); // lượt đầu, chạy tiếp, chạy thêm 1 lần
   assert.equal(s.calls().filter((c) => c.agent === 'qa').length, 1);
+  await s.close();
+});
+
+test('L3: CEO giao việc cho phòng chỉ đọc (QA) → bị nhắc sửa', async () => {
+  const s = await setup({
+    ceo: [{ result: JSON.stringify(plan([ptask('bao-cao', 'qa')])) }, { result: JSON.stringify(plan([ptask('bao-cao', 'rnd')])) }],
+    qa: [PASS],
+  });
+  await s.orch.start();
+  const g = s.store.createGoal('Viết báo cáo');
+  await waitFor(() => goalDone(s, g.id), 10_000, 'goal xong');
+  assert.equal(s.store.getGoal(g.id).status, 'done');
+  const ceo = s.calls().filter((c) => c.agent === 'ceo');
+  assert.match(ceo[1].prompt, /chỉ đọc/);
+  assert.equal(s.store.getTask(s.store.getGoal(g.id).task_ids[0]).department, 'rnd');
+  await s.close();
+});
+
+test('L3: phê duyệt bị thay bằng lệnh hơi khác → nêu lại một lần, cho bỏ qua, rồi hết hiệu lực khi việc kết thúc', async () => {
+  const a = { tool_name: 'Bash', tool_input: { command: 'git push origin main' } };
+  const b = { tool_name: 'Bash', tool_input: { command: 'git push -u origin main' } };
+  const s = await setup({
+    ceo: [{ result: JSON.stringify(plan([ptask('a', 'engineering')])) }],
+    engineering: [
+      { guard: a, result: 'chờ duyệt' },
+      { guard: b, result: 'chờ duyệt lệnh mới' }, // agent đổi lệnh: yêu cầu mới, yêu cầu cũ vẫn approved
+      { guard: b, result: 'Đã push' },
+      { result: 'Mục đích đã đạt, bỏ qua' }, // chạy thêm vì A còn approved; agent bỏ qua
+    ],
+    qa: [PASS],
+  });
+  const expired = [];
+  s.store.expireApproval = (id) => { expired.push(id); };
+  await s.orch.start();
+  const g = s.store.createGoal('Mục tiêu');
+  const decideNext = async () => {
+    await waitFor(() => s.store.listApprovals({ status: 'pending' }).length === 1 && s.orch._state().active.length === 0, 10_000, 'chờ duyệt');
+    const id = s.store.listApprovals({ status: 'pending' })[0].id;
+    s.store.decideApproval(id, 'approve', 'chu-tich');
+    return id;
+  };
+  const idA = await decideNext();
+  const idB = await decideNext();
+  await waitFor(() => goalDone(s, g.id), 10_000, 'goal xong');
+  assert.equal(s.store.getTask(s.store.getGoal(g.id).task_ids[0]).status, 'done');
+  const work = s.calls().filter((c) => c.agent === 'engineering');
+  assert.equal(work.length, 4); // không chạy thêm lần thứ hai cho A
+  assert.ok(work[3].prompt.includes(idA) && !work[3].prompt.includes(idB));
+  assert.match(work[3].prompt, /đã đạt được rồi.*bỏ qua/);
+  assert.equal(s.store.getApproval(idB).status, 'consumed');
+  assert.deepEqual(expired, [idA]);
+  assert.ok(s.logs.some((l) => l.includes(`${idA} (approved) hết hiệu lực`)));
   await s.close();
 });
