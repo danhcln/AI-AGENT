@@ -103,8 +103,8 @@ Hàm thuần, không I/O. Dùng `payload.session_id` → `lookupSession` để b
 
 ### 3.3. `.claude/settings.json`
 Do Integration tạo: hook `http` gửi `POST /hook` (header `Authorization: Bearer $COMPANY_TOKEN`), hook `command` cho `PreToolUse`:
-`[ -z "$COMPANY_ROOT" ] || node "$COMPANY_ROOT/integration/guard.mjs" || exit 2`
-nghĩa là: phiên tương tác (không có `COMPANY_ROOT`) không bị can thiệp; agent của công ty mà guard không chạy được (không tìm thấy file, node lỗi) thì **chặn** (exit 2). Không dùng `$CLAUDE_PROJECT_DIR` (L0: trỏ vào workspace, gây cho qua nhầm). `permissions.deny` chỉ cho `data/**` và phải dùng mẫu chạy đúng khi settings được nạp bằng `--settings` (L1 xác minh mẫu tương đối). Không chặn `.claude/**` để Chủ tịch và các thread xây dựng vẫn sửa được agent, skill; agent của công ty đã bị guard chặn ghi vào `.claude/`.
+`[ -z "$COMPANY_TOKEN" ] && exit 0; node "$COMPANY_ROOT/integration/guard.mjs" || exit 2`
+nghĩa là: phiên tương tác (không có `COMPANY_TOKEN`) không bị can thiệp; có token mà thiếu `COMPANY_ROOT` thì bị chặn; agent của công ty mà guard không chạy được (không tìm thấy file, node lỗi) thì **chặn** (exit 2). Không dùng `$CLAUDE_PROJECT_DIR` (L0: trỏ vào workspace, gây cho qua nhầm). `permissions.deny` chỉ cho `data/**` và phải dùng mẫu chạy đúng khi settings được nạp bằng `--settings` (L1 xác minh mẫu tương đối). Không chặn `.claude/**` để Chủ tịch và các thread xây dựng vẫn sửa được agent, skill; agent của công ty đã bị guard chặn ghi vào `.claude/`.
 
 Cổng: cố định 4317 cho MVP. Đổi cổng thì phải đổi cả `COMPANY_PORT` và URL trong `.claude/settings.json`.
 
