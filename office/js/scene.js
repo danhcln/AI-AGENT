@@ -6,7 +6,7 @@ import { CSS2DObject } from '../vendor/addons/renderers/CSS2DRenderer.js';
 import { worldFromState } from './world.mjs';
 import { statusInfo } from './status.mjs';
 
-export function createScene(canvas, labelHost, { onSelect, officeName } = {}) {
+export function createScene(canvas, labelHost, { onSelect, onRoom, officeName } = {}) {
   const engine = createEngine(canvas, labelHost, {
     officeName,
     onAvatarClick: (name) => onSelect?.(name),
@@ -44,6 +44,7 @@ export function createScene(canvas, labelHost, { onSelect, officeName } = {}) {
     el.className = 'vp-room';
     el.dataset.room = r.id;
     el.textContent = r.label;
+    el.addEventListener('click', () => onRoom?.(r.id));
     const tag = new CSS2DObject(el);
     const SPOT = { leisure: -4, courtyard: 12.5, pantry: 13, lobby: 17.4 };
     const z = SPOT[r.id] ?? (r.level === 0 ? r.z1 + 0.55 : r.z2 - 0.7);
