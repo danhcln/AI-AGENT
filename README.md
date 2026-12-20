@@ -17,4 +17,4 @@ Yêu cầu: Node 22 trở lên (khuyến nghị 24), Claude Code đã đăng nh�
 - `docs/03-kien-truc.md`: kiến trúc đã duyệt
 - `contracts/interfaces.md`: giao diện giữa các module
 - `docs/nguon-tham-khao.md`: các repo nguồn mở tham khảo
-- `CLAUDE.md`: quy tắc cho các phiên Claude Code
+- `docs/BUILDERS.md`: quy tắc cho các thread xây dựng (`CLAUDE.md` gốc chỉ trỏ tới đây, để agent của công ty không tốn hạn mức đọc nó)
