@@ -16,6 +16,7 @@ Yêu cầu: Node 22 trở lên (khuyến nghị 24), Claude Code đã đăng nh�
 
 ## Tài liệu
 - `docs/huong-dan-su-dung.md`: hướng dẫn sử dụng cho Chủ tịch
+- `docs/bao-cao-ban-giao-p4.md`: báo cáo bàn giao P4 (kết quả đã kiểm chứng)
 - `docs/04-ke-hoach-p4.md`: kế hoạch và tiêu chí nghiệm thu P4
 - `docs/03-kien-truc.md`: kiến trúc đã duyệt
 - `contracts/interfaces.md`: giao diện giữa các module
