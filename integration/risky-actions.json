@@ -1,0 +1,103 @@
+{
+  "version": 1,
+  "ghi_chu": "Hành động cần Chủ tịch duyệt. shell_patterns là biểu thức chính quy áp lên toàn bộ lệnh Bash/PowerShell. Sửa ở đây, không cần sửa guard.mjs.",
+  "shell_tools": [
+    "Bash",
+    "PowerShell"
+  ],
+  "shell_patterns": [
+    {
+      "id": "git-push",
+      "pattern": "\\bgit\\b[^|;&]*\\bpush\\b",
+      "flags": "i",
+      "reason": "Đẩy mã lên kho từ xa (git push)"
+    },
+    {
+      "id": "git-reset-hard",
+      "pattern": "\\bgit\\b[^|;&]*\\breset\\b[^|;&]*--hard",
+      "flags": "i",
+      "reason": "git reset --hard xóa thay đổi chưa lưu"
+    },
+    {
+      "id": "git-clean",
+      "pattern": "\\bgit\\b[^|;&]*\\bclean\\b",
+      "flags": "i",
+      "reason": "git clean xóa file chưa theo dõi"
+    },
+    {
+      "id": "rm-rf",
+      "pattern": "\\brm\\s+(?:[^|;&]*\\s)?(?:-[a-z]*r[a-z]*|--recursive)\\b",
+      "flags": "i",
+      "reason": "Xóa đệ quy (rm -r / rm -rf)"
+    },
+    {
+      "id": "remove-item-recurse",
+      "pattern": "\\b(?:Remove-Item|ri|rmdir|rd)\\b[^|;&]*(?:-Recurse|\\s/s\\b)",
+      "flags": "i",
+      "reason": "Xóa đệ quy (Remove-Item -Recurse)"
+    },
+    {
+      "id": "del-s",
+      "pattern": "\\b(?:del|erase)\\b[^|;&]*\\s/s\\b",
+      "flags": "i",
+      "reason": "Xóa đệ quy (del /s)"
+    },
+    {
+      "id": "npm-publish",
+      "pattern": "\\b(?:npm|pnpm|yarn)\\s+publish\\b",
+      "flags": "i",
+      "reason": "Công bố gói lên npm"
+    },
+    {
+      "id": "npm-install-global",
+      "pattern": "\\b(?:npm|pnpm)\\s+(?:install|i|add)\\b[^|;&]*(?:\\s-g\\b|\\s--global\\b)|\\byarn\\s+global\\s+add\\b",
+      "flags": "i",
+      "reason": "Cài gói toàn cục"
+    },
+    {
+      "id": "curl-send",
+      "pattern": "\\bcurl(?:\\.exe)?\\b[^|;&]*(?:\\s-X\\s*(?:POST|PUT|PATCH|DELETE)\\b|\\s--request\\s+(?:POST|PUT|PATCH|DELETE)\\b|\\s-d\\b|\\s--data\\S*|\\s-F\\b|\\s--form\\S*|\\s-T\\b|\\s--upload-file\\b|\\s--json\\b)",
+      "flags": "i",
+      "reason": "curl gửi dữ liệu ra ngoài"
+    },
+    {
+      "id": "iwr-send",
+      "pattern": "\\b(?:Invoke-WebRequest|Invoke-RestMethod|iwr|irm)\\b[^|;&]*(?:-Method\\s+['\"]?(?:POST|PUT|PATCH|DELETE)\\b|-Body\\b|-InFile\\b)",
+      "flags": "i",
+      "reason": "Invoke-WebRequest gửi dữ liệu ra ngoài"
+    },
+    {
+      "id": "ssh",
+      "pattern": "(?:^|[\\s;&|(])ssh(?:\\.exe)?\\s",
+      "flags": "i",
+      "reason": "Kết nối ssh"
+    },
+    {
+      "id": "scp",
+      "pattern": "(?:^|[\\s;&|(])scp(?:\\.exe)?\\s",
+      "flags": "i",
+      "reason": "Sao chép qua scp"
+    }
+  ],
+  "mcp_tool_prefix": "mcp__",
+  "mcp_risky_words": [
+    "send",
+    "post",
+    "publish",
+    "create",
+    "delete"
+  ],
+  "write_tools": [
+    "Write",
+    "Edit",
+    "MultiEdit",
+    "NotebookEdit"
+  ],
+  "forbidden_dirs": [
+    "data",
+    ".claude",
+    "company",
+    "integration"
+  ],
+  "write_verbs_pattern": "(?:>|\\btee\\b|\\brm\\b|\\bdel\\b|\\berase\\b|\\bmv\\b|\\bmove\\b|\\bcp\\b|\\bcopy\\b|\\bren(?:ame)?\\b|\\bmkdir\\b|\\bmd\\b|\\btouch\\b|\\bsed\\s+-i|Set-Content|Add-Content|Out-File|New-Item|Remove-Item|Move-Item|Copy-Item|Rename-Item|Clear-Content)"
+}
