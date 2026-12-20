@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { STATUSES, STATUS_KEYS, statusInfo } from '../js/status.mjs';
 import { layoutDesks, deskPosition } from '../js/layout.mjs';
-import { createState, loadSnapshot, applyEvent, pendingApprovals, tasksByGoal, agentStatus, statusCounts } from '../js/state.mjs';
-import { resolveToken, parseQuery, reconnectDelay, TOKEN_KEY } from '../js/config.mjs';
+import { createState, loadSnapshot, applyEvent, pendingApprovals, tasksByGoal, agentStatus, statusCounts, hasPendingApproval } from '../js/state.mjs';
+import { resolveToken, parseQuery, reconnectDelay, stripToken, TOKEN_KEY } from '../js/config.mjs';
 import { check } from '../../contracts/index.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -50,7 +50,8 @@ test('snapshot và sự kiện', () => {
   const r = applyEvent(s, mockEvents[0]);
   assert.deepEqual(r.effects, [{ kind: 'envelope', from: 'ceo', to: 'engineering', linkKind: 'handoff' }]);
   s = r.state;
-  const r2 = applyEvent(s, { type: 'status', payload: { ...mockEvents[1].payload, status: 'error' } });
+  const decided = applyEvent(s, { type: 'approval', payload: { ...pendingApprovals(s).find((x) => x.agent_id === 'engineering'), status: 'approved' } }).state;
+  const r2 = applyEvent(decided, { type: 'status', payload: { ...mockEvents[1].payload, status: 'error' } });
   assert.equal(agentStatus(r2.state, 'engineering'), 'error');
   assert.equal(r2.effects.length, 0);
   assert.equal(agentStatus(s, 'nobody'), 'offline');
@@ -81,4 +82,41 @@ test('nối lại SSE tăng dần, tối đa 15 giây', () => {
 test('index.html không dùng CDN', () => {
   const html = readFileSync(join(here, '../index.html'), 'utf8');
   assert.equal(/https?:\/\//.test(html), false);
+});
+
+test('bàn giữ waiting_approval cho đến khi Approval được quyết, bỏ qua sự kiện working muộn', () => {
+  let s = loadSnapshot(createState(), mockState);
+  assert.equal(hasPendingApproval(s, 'engineering'), true);
+  assert.equal(agentStatus(s, 'engineering'), 'waiting_approval');
+  // sự kiện working/done muộn không đổi được
+  s = applyEvent(s, { type: 'status', payload: { ...mockEvents[1].payload, status: 'working' } }).state;
+  assert.equal(agentStatus(s, 'engineering'), 'waiting_approval');
+  s = applyEvent(s, { type: 'status', payload: { ...mockEvents[1].payload, status: 'done' } }).state;
+  assert.equal(agentStatus(s, 'engineering'), 'waiting_approval');
+  assert.equal(statusCounts(s).waiting_approval, 3); // + sales (sự kiện có sẵn trong mock)
+  // Approval của agent khác được quyết không ảnh hưởng engineering
+  const fin = pendingApprovals(s).find((a) => a.agent_id === 'finance');
+  s = applyEvent(s, { type: 'approval', payload: { ...fin, status: 'rejected' } }).state;
+  assert.equal(agentStatus(s, 'engineering'), 'waiting_approval');
+  assert.equal(agentStatus(s, 'finance'), mockState.agents.finance.status);
+  // quyết xong thì theo trạng thái mới nhất
+  const eng = pendingApprovals(s).find((a) => a.agent_id === 'engineering');
+  s = applyEvent(s, { type: 'approval', payload: { ...eng, status: 'approved' } }).state;
+  assert.equal(agentStatus(s, 'engineering'), 'done');
+  // đã consumed/expired cũng không giữ
+  s = applyEvent(s, { type: 'approval', payload: { ...eng, status: 'consumed' } }).state;
+  assert.equal(agentStatus(s, 'engineering'), 'done');
+});
+
+test('stripToken bỏ token khỏi URL, giữ tham số khác và hash', () => {
+  assert.equal(stripToken('?token=abc', '/'), '/');
+  assert.equal(stripToken('?mock=1&token=abc&replay=0', '/office/', '#x'), '/office/?mock=1&replay=0#x');
+  assert.equal(stripToken('', '/'), '/');
+  assert.equal(stripToken('?a=1', '/'), '/?a=1');
+});
+
+test('main.js xóa token khỏi URL sau khi lưu', () => {
+  const src = readFileSync(join(here, '../js/main.js'), 'utf8');
+  assert.match(src, /history\.replaceState[^;]*stripToken/);
+  assert.ok(src.indexOf('resolveToken(') < src.indexOf('history.replaceState'));
 });

@@ -20,3 +20,11 @@ export function resolveToken(search, storage) {
 export function reconnectDelay(attempt) {
   return Math.min(15000, 1000 * 2 ** Math.max(0, attempt));
 }
+
+// Trả về đường dẫn + query mới không còn `token` (giữ các tham số khác như mock, hash).
+export function stripToken(search, pathname = '/', hash = '') {
+  const q = new URLSearchParams(search ?? '');
+  q.delete('token');
+  const rest = q.toString();
+  return `${pathname}${rest ? `?${rest}` : ''}${hash}`;
+}

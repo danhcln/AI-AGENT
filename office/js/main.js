@@ -1,13 +1,17 @@
 import { createScene } from './scene.js';
 import { createState, loadSnapshot, applyEvent, pendingApprovals, sortedGoals, tasksByGoal, agentStatus, statusCounts } from './state.mjs';
 import { STATUSES, STATUS_KEYS, statusInfo, APPROVAL_STATUS_LABELS, TASK_STATUS_LABELS, GOAL_STATUS_LABELS } from './status.mjs';
-import { parseQuery, resolveToken, reconnectDelay } from './config.mjs';
+import { parseQuery, resolveToken, reconnectDelay, stripToken } from './config.mjs';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const { mock } = parseQuery(location.search);
 const token = resolveToken(location.search, sessionStorage);
+// Token đã lưu vào sessionStorage thì bỏ khỏi thanh địa chỉ (không để lộ qua lịch sử, ảnh chụp, Referer).
+if (parseQuery(location.search).token) {
+  try { history.replaceState(history.state, '', stripToken(location.search, location.pathname, location.hash)); } catch { /* bỏ qua */ }
+}
 let state = createState();
 let selectedAgent = null;
 let rosterKey = '';
