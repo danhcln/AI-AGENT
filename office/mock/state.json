@@ -1,0 +1,301 @@
+{
+ "roster": {
+  "company": "AI Solutions",
+  "agents": [
+   {
+    "agent_id": "ceo",
+    "department": "executive",
+    "display_name": "CEO",
+    "title": "Giám đốc điều hành",
+    "color": "#3366cc",
+    "desk": 0
+   },
+   {
+    "agent_id": "sales",
+    "department": "sales",
+    "display_name": "Kinh doanh",
+    "title": "Trưởng phòng",
+    "color": "#2e9e5b",
+    "desk": 1
+   },
+   {
+    "agent_id": "solutions",
+    "department": "solutions",
+    "display_name": "Giải pháp",
+    "title": "Kiến trúc sư giải pháp",
+    "color": "#e07a1f",
+    "desk": 2
+   },
+   {
+    "agent_id": "engineering",
+    "department": "engineering",
+    "display_name": "Kỹ thuật",
+    "title": "Kỹ sư",
+    "color": "#7c3aed",
+    "desk": 3
+   },
+   {
+    "agent_id": "qa",
+    "department": "qa",
+    "display_name": "Kiểm định",
+    "title": "QA",
+    "color": "#0ea5a4",
+    "desk": 4
+   },
+   {
+    "agent_id": "finance",
+    "department": "finance",
+    "display_name": "Tài chính",
+    "title": "Kế toán",
+    "color": "#c2410c",
+    "desk": 5
+   },
+   {
+    "agent_id": "marketing",
+    "department": "marketing",
+    "display_name": "Marketing",
+    "title": "Truyền thông",
+    "color": "#db2777",
+    "desk": 6
+   },
+   {
+    "agent_id": "support",
+    "department": "support",
+    "display_name": "Hỗ trợ",
+    "title": "CSKH",
+    "color": "#0891b2",
+    "desk": 7
+   },
+   {
+    "agent_id": "legal",
+    "department": "legal",
+    "display_name": "Pháp chế",
+    "title": "Tuân thủ",
+    "color": "#65a30d",
+    "desk": 8
+   },
+   {
+    "agent_id": "hr",
+    "department": "hr",
+    "display_name": "Nhân sự",
+    "title": "Hành chính",
+    "color": "#a16207",
+    "desk": 9
+   }
+  ]
+ },
+ "agents": {
+  "ceo": {
+   "v": 1,
+   "ts": "2026-12-20T10:01:02+07:00",
+   "agent_id": "ceo",
+   "department": "executive",
+   "status": "working",
+   "task_id": null,
+   "session_id": null,
+   "source": "demo",
+   "detail": "Điều phối mục tiêu"
+  },
+  "sales": {
+   "v": 1,
+   "ts": "2026-12-20T10:01:02+07:00",
+   "agent_id": "sales",
+   "department": "sales",
+   "status": "waiting_approval",
+   "task_id": null,
+   "session_id": null,
+   "source": "demo",
+   "detail": "Đang khảo sát nhu cầu khách hàng"
+  },
+  "solutions": {
+   "v": 1,
+   "ts": "2026-12-20T10:01:02+07:00",
+   "agent_id": "solutions",
+   "department": "solutions",
+   "status": "qa_review",
+   "task_id": null,
+   "session_id": null,
+   "source": "demo",
+   "detail": "Soạn đề xuất giải pháp"
+  },
+  "engineering": {
+   "v": 1,
+   "ts": "2026-12-20T10:01:02+07:00",
+   "agent_id": "engineering",
+   "department": "engineering",
+   "status": "idle",
+   "task_id": null,
+   "session_id": null,
+   "source": "demo",
+   "detail": "Viết mã bộ tiếp nhận"
+  },
+  "qa": {
+   "v": 1,
+   "ts": "2026-12-20T10:01:02+07:00",
+   "agent_id": "qa",
+   "department": "qa",
+   "status": "blocked",
+   "task_id": null,
+   "session_id": null,
+   "source": "demo",
+   "detail": "Đang kiểm tra bản đề xuất"
+  },
+  "finance": {
+   "v": 1,
+   "ts": "2026-12-20T10:01:02+07:00",
+   "agent_id": "finance",
+   "department": "finance",
+   "status": "rate_limited",
+   "task_id": null,
+   "session_id": null,
+   "source": "demo",
+   "detail": "Chờ lập báo giá"
+  },
+  "marketing": {
+   "v": 1,
+   "ts": "2026-12-20T10:01:02+07:00",
+   "agent_id": "marketing",
+   "department": "marketing",
+   "status": "error",
+   "task_id": null,
+   "session_id": null,
+   "source": "demo",
+   "detail": "Truyền thông chờ nội dung"
+  },
+  "support": {
+   "v": 1,
+   "ts": "2026-12-20T10:01:02+07:00",
+   "agent_id": "support",
+   "department": "support",
+   "status": "done",
+   "task_id": null,
+   "session_id": null,
+   "source": "demo",
+   "detail": "Chưa có phiếu hỗ trợ"
+  },
+  "legal": {
+   "v": 1,
+   "ts": "2026-12-20T10:01:02+07:00",
+   "agent_id": "legal",
+   "department": "legal",
+   "status": "offline",
+   "task_id": null,
+   "session_id": null,
+   "source": "demo",
+   "detail": "Rà soát điều khoản"
+  },
+  "hr": {
+   "v": 1,
+   "ts": "2026-12-20T10:01:02+07:00",
+   "agent_id": "hr",
+   "department": "hr",
+   "status": "working",
+   "task_id": null,
+   "session_id": null,
+   "source": "demo"
+  }
+ },
+ "goals": [
+  {
+   "id": "G-20261220-01",
+   "text": "Lập đề xuất và báo giá chatbot CSKH cho một công ty bán lẻ",
+   "status": "running",
+   "task_ids": [
+    "T-20261220-001",
+    "T-20261220-002"
+   ],
+   "summary": null,
+   "error": null,
+   "created_at": "2026-12-20T10:00:00+07:00",
+   "updated_at": "2026-12-20T10:00:05+07:00"
+  }
+ ],
+ "tasks": [
+  {
+   "id": "T-20261220-001",
+   "goal_id": "G-20261220-01",
+   "title": "Khảo sát yêu cầu",
+   "brief": "Dựa trên requirements.md, viết proposal.md gồm: bối cảnh, giải pháp, kiến trúc, lộ trình, rủi ro.",
+   "department": "sales",
+   "agent": "sales",
+   "depends_on": [],
+   "done_when": "Có file proposal.md đủ 5 mục",
+   "status": "done",
+   "attempts": 0,
+   "session_id": null,
+   "deliverables": [],
+   "qa": {
+    "verdict": null,
+    "notes": null
+   },
+   "approval_ids": [],
+   "error": null,
+   "resume_at": null,
+   "created_at": "2026-12-20T10:00:05+07:00",
+   "updated_at": "2026-12-20T10:00:05+07:00"
+  },
+  {
+   "id": "T-20261220-002",
+   "goal_id": "G-20261220-01",
+   "title": "Soạn đề xuất giải pháp chatbot",
+   "brief": "Dựa trên requirements.md, viết proposal.md gồm: bối cảnh, giải pháp, kiến trúc, lộ trình, rủi ro.",
+   "department": "solutions",
+   "agent": "solutions",
+   "depends_on": [
+    "T-20261220-001"
+   ],
+   "done_when": "Có file proposal.md đủ 5 mục",
+   "status": "queued",
+   "attempts": 0,
+   "session_id": null,
+   "deliverables": [],
+   "qa": {
+    "verdict": null,
+    "notes": null
+   },
+   "approval_ids": [],
+   "error": null,
+   "resume_at": null,
+   "created_at": "2026-12-20T10:00:05+07:00",
+   "updated_at": "2026-12-20T10:00:05+07:00"
+  }
+ ],
+ "approvals": [
+  {
+   "id": "A-20261220-001",
+   "task_id": "T-20261220-002",
+   "agent_id": "engineering",
+   "session_id": "6f1c2a9e-7d1b-4a55-9a43-0c2b8f3e1d77",
+   "action": {
+    "tool_name": "Bash",
+    "summary": "git push origin main",
+    "fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+   },
+   "reason": "Đẩy mã lên GitHub là hành động ra ngoài",
+   "status": "pending",
+   "single_use": true,
+   "requested_at": "2026-12-20T10:05:00+07:00",
+   "decided_at": null,
+   "decided_by": null,
+   "consumed_at": null
+  },
+  {
+   "id": "A-20261220-002",
+   "task_id": "T-20261220-002",
+   "agent_id": "finance",
+   "session_id": "6f1c2a9e-7d1b-4a55-9a43-0c2b8f3e1d77",
+   "action": {
+    "tool_name": "Bash",
+    "summary": "Gửi báo giá cho khách qua email",
+    "fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+   },
+   "reason": "Gửi thư ra bên ngoài",
+   "status": "pending",
+   "single_use": true,
+   "requested_at": "2026-12-20T10:05:00+07:00",
+   "decided_at": null,
+   "decided_by": null,
+   "consumed_at": null
+  }
+ ]
+}
