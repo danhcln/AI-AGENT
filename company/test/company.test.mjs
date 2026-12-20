@@ -43,10 +43,13 @@ test('mỗi agent có file .md với frontmatter đủ trường và dưới 4 K
     const text = read(p);
     assert.ok(Buffer.byteLength(text) < 4096, `${p} quá 4 KB`);
     const fm = frontmatter(text);
-    for (const k of ['name', 'description', 'model', 'tools', 'memory']) assert.ok(fm[k], `${p} thiếu ${k}`);
+    const readOnly = d.agent === 'ceo' || d.agent === 'qa';
+    for (const k of ['name', 'description', 'model', 'tools']) assert.ok(fm[k], `${p} thiếu ${k}`);
+    // memory: project ngầm cấp Write/Edit, nên ceo và qa (chỉ đọc) không được khai báo.
+    if (readOnly) assert.equal(fm.memory, undefined, `${p} không được có memory`);
+    else assert.equal(fm.memory, 'project');
     assert.equal(fm.name, d.agent);
     assert.equal(fm.model, d.model);
-    assert.equal(fm.memory, 'project');
     assert.deepEqual(fm.tools.split(',').map((s) => s.trim()), d.tools);
   }
 });
