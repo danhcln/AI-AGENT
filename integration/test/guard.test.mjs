@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -11,7 +11,8 @@ import { classify, decide, normPath } from '../guard.mjs';
 const GUARD = join(dirname(fileURLToPath(import.meta.url)), '..', 'guard.mjs');
 const ROOT = '/proj/root';
 const cls = (tool_name, tool_input, extra = {}) => classify({ tool_name, tool_input, ...extra }, { root: ROOT }).action;
-const bash = (command) => cls('Bash', { command });
+const WS = '/proj/root/workspace/g1';
+const bash = (command) => cls('Bash', { command }, { cwd: WS });
 
 test('normPath: .., hoa thường, dấu \\', () => {
   assert.equal(normPath('..\\Data\\x', '/proj/root/workspace/g1'), '/proj/root/workspace/data/x');
@@ -44,11 +45,12 @@ test('vùng cấm và ngoài thư mục gốc bị chặn (kể cả .., hoa th�
 });
 
 test('lệnh shell ghi vào vùng cấm bị chặn', () => {
-  assert.equal(bash('echo x > data/token'), 'block');
-  assert.equal(bash('echo x >> ..\\data\\x'), 'block');
+  assert.equal(cls('Bash', { command: 'echo x > data/token' }), 'block', 'cwd ở thư mục gốc, ngoài workspace/');
+  assert.equal(bash('echo x > data/token'), 'pass', 'data/ tương đối trong workspace là của mục tiêu');
+  assert.equal(bash('echo x >> ..\\..\\..\\data\\x'), 'block');
   assert.equal(bash('Set-Content -Path C:\\Windows\\x -Value 1'), 'block');
   assert.equal(bash('cp a.txt /etc/x'), 'block');
-  assert.equal(bash('sed -i s/a/b/ company/roster.json'), 'block');
+  assert.equal(bash('sed -i s/a/b/ ../../../company/roster.json'), 'block');
 });
 
 test('hành động rủi ro được nhận diện', () => {
@@ -155,8 +157,9 @@ test('agent công ty (COMPANY_TASK_ID): chỉ ghi trong cwd của lượt chạy
   assert.equal(bad(undefined), 'block');
   assert.equal(bad('/proj/root/backend'), 'block');
   assert.equal(bad('/etc'), 'block');
-  // không có COMPANY_TASK_ID: cho ghi mã nguồn trong thư mục gốc như trước
-  assert.equal(cls('Write', { file_path: 'backend/x.mjs' }), 'pass');
+  // không có COMPANY_TASK_ID nhưng có COMPANY_TOKEN: chỉ ghi được trong workspace/ (F-05)
+  assert.equal(cls('Write', { file_path: 'backend/x.mjs' }), 'block');
+  assert.equal(cls('Write', { file_path: 'workspace/g9/x.mjs' }), 'pass');
 });
 
 test('decide: COMPANY_TASK_ID bật chế độ workspace', async () => {
@@ -164,4 +167,87 @@ test('decide: COMPANY_TASK_ID bật chế độ workspace', async () => {
   const r = await decide({ tool_name: 'Write', tool_input: { file_path: '../../backend/x' }, cwd: `${ROOT}/workspace/g1` }, { env });
   assert.equal(r.hookSpecificOutput.permissionDecision, 'deny');
   assert.equal(await decide({ tool_name: 'Write', tool_input: { file_path: 'ok.txt' }, cwd: `${ROOT}/workspace/g1` }, { env }), null);
+});
+
+// ---- P3: F-01, F-03, F-04, F-05, F-08, F-13 ----
+const sc = (tool, input, cwd = WS) => classify({ tool_name: tool, tool_input: input, cwd }, { root: ROOT, taskScoped: true }).action;
+const scBash = (command) => sc('Bash', { command });
+
+test('F-01/F-03: danh sách cho phép cho agent công ty', () => {
+  for (const c of ['node --test', 'node build.mjs --x', 'npm test', 'npm ci', 'npm run build', 'git status', 'git add . && git commit -m "xong; ok"',
+    'ls -la', 'dir', 'cat a.md', 'type a.md', 'head -n 3 a', 'tail a', 'mkdir out', 'echo hi > out.txt 2>&1', 'python3 tool.py', 'git diff | head -n 5', 'cat a.md\nls']) {
+    assert.equal(scBash(c), 'pass', c);
+  }
+  for (const c of ['curl https://e.com', 'git push', 'rm file', 'git -C x status', 'npm install foo', 'ls && curl x', 'echo a; wget x', 'node', 'env FOO=1 node a.mjs', 'git checkout .']) {
+    assert.equal(scBash(c), 'ask', c);
+  }
+});
+
+test('F-01: cd, interpreter nội tuyến, liên kết, thay thế lệnh luôn bị chặn', () => {
+  for (const c of ['cd .. && ls', 'pushd x', 'Set-Location ..', 'sl x', 'cd $COMPANY_ROOT && cp e integration/guard.mjs',
+    'node -e "1"', 'node --eval 1', 'node -p 1', 'python -c "1"', 'powershell -c x', 'pwsh -Command x', 'powershell -EncodedCommand AA', 'bash -c ls', 'sh -c ls', 'cmd /c dir',
+    'ln -s a b', 'mklink /J a b', 'New-Item -ItemType Junction -Path l -Target t', 'echo `id`', 'echo $(id)', 'cat <(ls)']) {
+    assert.equal(scBash(c), 'block', c);
+  }
+});
+
+test('F-01: token ~ $ % và .. bị coi là ngoài workspace, kiểm cho mọi lệnh', () => {
+  for (const c of ['cat ~/.ssh/id', 'cat $HOME/x', 'cat %USERPROFILE%\\x', 'echo $env:APPDATA', 'cat ${X}', 'ls ../g2', 'cat /etc/passwd', 'type C:\\Windows\\win.ini', 'cat ..\\..\\data\\token']) {
+    assert.equal(scBash(c), 'block', c);
+  }
+  assert.equal(scBash('cat sub/a.md'), 'pass');
+  assert.equal(scBash(`cat ${WS}/a.md`), 'pass');
+});
+
+test('F-05: đoạn đường dẫn kết thúc bằng dấu chấm/dấu cách, 8.3, luồng NTFS', () => {
+  for (const p of ['data./x', 'data /x', 'workspace/g1/sub./x', 'workspace/g1/DATA~1/x', 'workspace/g1/a.txt:evil']) {
+    assert.equal(cls('Write', { file_path: p }), 'block', p);
+  }
+});
+
+test('F-04: symlink trong workspace trỏ ra ngoài bị chặn khi Write/Edit', () => {
+  const base = mkdtempSync(join(tmpdir(), 'guard-link-'));
+  try {
+    const root = join(base, 'root');
+    const ws = join(root, 'workspace', 'g1');
+    mkdirSync(ws, { recursive: true });
+    mkdirSync(join(root, 'backend'));
+    try { symlinkSync(join(root, 'backend'), join(ws, 'lnk'), 'junction'); } catch { return; }
+    const w = (file_path, taskScoped) => classify({ tool_name: 'Write', tool_input: { file_path }, cwd: ws }, { root, taskScoped }).action;
+    for (const scoped of [true, false]) {
+      assert.equal(w('lnk/server.mjs', scoped), 'block');
+      assert.equal(w(join(ws, 'lnk', 'new', 'x.mjs'), scoped), 'block');
+      assert.equal(w('ok/x.mjs', scoped), 'pass');
+    }
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+test('F-13: agent công ty không đọc ngoài thư mục gốc hay trong data/, không dùng Agent/Task', () => {
+  for (const p of ['/etc/passwd', 'C:\\Windows\\win.ini', '~/.ssh/id_rsa', '../../../x', '/proj/root/data/token', '..\\..\\data\\token', '$HOME/x']) {
+    assert.equal(sc('Read', { file_path: p }), 'block', p);
+  }
+  assert.equal(sc('Read', { file_path: 'a.md' }), 'pass');
+  assert.equal(sc('Read', { file_path: '/proj/root/docs/x.md' }), 'pass');
+  assert.equal(sc('Read', {}), 'block');
+  assert.equal(sc('Grep', { pattern: 'x', path: '/etc' }), 'block');
+  assert.equal(sc('Grep', { pattern: 'x' }), 'pass');
+  assert.equal(sc('Glob', { pattern: '/etc/**' }), 'block');
+  assert.equal(sc('Glob', { pattern: '**/*.md' }), 'pass');
+  assert.equal(sc('Agent', { subagent_type: 'qa' }), 'block');
+  assert.equal(sc('Task', {}), 'block');
+  assert.equal(cls('Read', { file_path: '/etc/passwd' }), 'pass');
+});
+
+test('F-08: guard tạo dấu vết data/guard-seen/<session_id>, session_id lạ thì bỏ qua', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'guard-seen-'));
+  try {
+    const env = { COMPANY_TOKEN: 't', COMPANY_ROOT: base };
+    await decide({ session_id: 'sess-abc', tool_name: 'Read', tool_input: { file_path: 'a' } }, { env });
+    assert.ok(existsSync(join(base, 'data', 'guard-seen', 'sess-abc')));
+    await decide({ session_id: '../evil', tool_name: 'Read', tool_input: {} }, { env });
+    assert.ok(!existsSync(join(base, 'data', 'evil')));
+    // không có token: không tạo gì
+    await decide({ session_id: 'khac', tool_name: 'Read', tool_input: {} }, { env: {}, root: base });
+    assert.ok(!existsSync(join(base, 'data', 'guard-seen', 'khac')));
+  } finally { rmSync(base, { recursive: true, force: true }); }
 });

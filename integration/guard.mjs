@@ -1,27 +1,34 @@
 // Hook PreToolUse (kiểu command): chặn vùng cấm, xin Chủ tịch duyệt hành động rủi ro. Fail closed.
 // Phiên Claude Code của chính Chủ tịch (không có COMPANY_TOKEN) thì không can thiệp.
-import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+// Regex không phải sandbox: với agent công ty (COMPANY_TASK_ID) lệnh shell theo DANH SÁCH CHO PHÉP (F-01/F-03).
+import { readFileSync, realpathSync, mkdirSync, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_ROOT = dirname(HERE);
 const TIMEOUT_MS = 3000;
 
+const compile = (list) => list.map((r) => ({ ...r, re: new RegExp(r.pattern, r.flags ?? '') }));
+
 export function loadRules(file = join(HERE, 'risky-actions.json')) {
   const raw = JSON.parse(readFileSync(file, 'utf8'));
   return {
     ...raw,
-    shellRules: raw.shell_patterns.map((r) => ({ ...r, re: new RegExp(r.pattern, r.flags ?? '') })),
+    shellRules: compile(raw.shell_patterns),
+    scopedBlock: compile(raw.scoped_block ?? []),
+    scopedAllow: (raw.scoped_allow ?? []).map((s) => new RegExp(s, 'i')),
+    scopedBlockAny: new RegExp(raw.scoped_block_any ?? '(?!)'),
     writeVerbs: new RegExp(raw.write_verbs_pattern, 'i'),
   };
 }
 
 // --- Chuẩn hóa đường dẫn, không phụ thuộc hệ điều hành: `\` = `/`, không phân biệt hoa thường. ---
 const isAbs = (p) => p.startsWith('/') || /^[a-z]:(\/|$)/.test(p);
+const slashLow = (p) => String(p ?? '').replace(/\\/g, '/').toLowerCase();
 
 export function normPath(p, base) {
-  let s = String(p ?? '').replace(/\\/g, '/').toLowerCase();
+  let s = slashLow(p);
   if (!isAbs(s)) s = `${base ?? ''}/${s}`;
   let prefix = '/';
   const drive = s.match(/^([a-z]:)(?:\/|$)/);
@@ -34,70 +41,179 @@ export function normPath(p, base) {
   return prefix + out.join('/');
 }
 
-function zoneOf(target, root, forbidden) {
+function zoneOf(target, root, forbidden = []) {
   const r = root.replace(/\/$/, '');
   if (target !== r && !target.startsWith(`${r}/`)) return 'outside';
-  const rel = target.slice(r.length + 1);
-  const top = rel.split('/')[0];
+  const top = target.slice(r.length + 1).split('/')[0];
   return forbidden.includes(top) ? `forbidden:${top}` : 'ok';
 }
 
-const explain = (zone, shown) => (zone === 'outside'
-  ? `Bị chặn: ghi ngoài vùng được phép (${shown})`
-  : `Bị chặn: không được ghi vào ${zone.slice(10)}/ (${shown})`);
+const explain = (zone, shown, verb = 'ghi') => {
+  if (zone === 'outside') return `Bị chặn: ${verb} ngoài vùng được phép (${shown})`;
+  if (zone.startsWith('bad:')) return `Bị chặn: đường dẫn không hợp lệ, ${zone.slice(4)} (${shown})`;
+  return `Bị chặn: không được ${verb} ${zone.slice(10)}/ (${shown})`;
+};
 
-// Lệnh shell: nếu có động từ ghi, mọi đối số trông như đường dẫn phải nằm trong vùng cho phép (làm hết sức, không hoàn hảo).
-function shellPathViolation(command, root, cwd, rules, scoped = false) {
-  if (!rules.writeVerbs.test(command)) return null;
-  const forbidden = scoped ? [] : rules.forbidden_dirs.map((d) => d.toLowerCase());
-  if (!root) return 'Bị chặn: không xác định được workspace của lượt chạy';
-  const tokens = command.split(/[\s"'`;|&<>()=,]+/).filter(Boolean);
-  for (const tok of tokens) {
+// Token bắt đầu bằng ~ $ % hoặc chứa $env: ${ %VAR% : shell sẽ nới ra thành đường dẫn khác, coi là ngoài vùng.
+const BAD_TOKEN = /^[~$%]|\$env:|\$\{|%[^%\s]+%/i;
+
+// Đoạn đường dẫn kết thúc bằng dấu chấm/dấu cách (Windows bỏ đi), tên 8.3 (~1), luồng NTFS (:), và `..` khi `noDotDot`.
+function segmentProblem(low, noDotDot) {
+  const segs = low.replace(/^[a-z]:(?=\/|$)/, '').split('/');
+  for (const seg of segs) {
+    if (seg === '' || seg === '.') continue;
+    if (seg === '..') { if (noDotDot) return 'có ..'; continue; }
+    if (/[. ]$/.test(seg)) return 'đoạn kết thúc bằng dấu chấm hoặc dấu cách';
+    if (/~\d/.test(seg)) return 'tên rút gọn 8.3';
+    if (seg.includes(':')) return 'luồng dữ liệu NTFS';
+  }
+  return null;
+}
+
+// Đường dẫn thật (theo symlink/junction): thư mục cha gần nhất đang tồn tại -> realpath, rồi nối phần còn lại (F-04).
+function realOf(abs) {
+  let head = abs;
+  const tail = [];
+  for (let i = 0; i < 64; i++) {
+    try {
+      const r = realpathSync.native(head);
+      return tail.length ? join(r, ...tail.reverse()) : r;
+    } catch { /* chưa tồn tại: lên một cấp */ }
+    const parent = dirname(head);
+    if (parent === head) return null;
+    tail.push(basename(head));
+    head = parent;
+  }
+  return null;
+}
+
+// ctx: { cwdNorm, cwdOrig, region, regionOrig }. -> 'ok' | mã vùng để `explain`.
+function checkPath(p, ctx, { forbidden = [], noDotDot = false } = {}) {
+  const low = slashLow(p);
+  if (BAD_TOKEN.test(low)) return 'outside';
+  const prob = segmentProblem(low, noDotDot);
+  if (prob) return `bad:${prob}`;
+  const zone = zoneOf(normPath(p, ctx.cwdNorm), ctx.region, forbidden);
+  if (zone !== 'ok') return zone;
+  if (ctx.regionOrig && isAbsolute(ctx.regionOrig)) {
+    const abs = isAbsolute(p) ? String(p) : (ctx.cwdOrig && isAbsolute(ctx.cwdOrig) ? resolvePath(ctx.cwdOrig, String(p)) : null);
+    const realRegion = realOf(ctx.regionOrig);
+    const real = abs ? realOf(abs) : null;
+    if (real && realRegion) {
+      const z2 = zoneOf(normPath(real, ''), normPath(realRegion, ''), forbidden);
+      if (z2 !== 'ok') return z2;
+    }
+  }
+  return 'ok';
+}
+
+// Tách lệnh theo && || ; | & và xuống dòng, bỏ qua dấu tách nằm trong chuỗi có nháy.
+function splitSegments(command) {
+  const cleaned = command.replace(/\d?>&(?:\d|-)?/g, ' ').replace(/&>>?/g, '>');
+  const masked = cleaned.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, (m) => `"${'x'.repeat(Math.max(0, m.length - 2))}"`);
+  const out = [];
+  let last = 0;
+  const re = /&&|\|\||[;|&\r\n]/g;
+  let m;
+  while ((m = re.exec(masked))) {
+    out.push(cleaned.slice(last, m.index));
+    last = m.index + m[0].length;
+  }
+  out.push(cleaned.slice(last));
+  return out.map((s) => s.trim()).filter(Boolean);
+}
+
+const tokensOf = (command) => command.split(/[\s"'`;|&<>()=,]+/).filter(Boolean);
+
+// Kiểm đường dẫn của lệnh shell. scoped: kiểm mọi lệnh; không: chỉ lệnh có động từ ghi.
+function shellPathViolation(command, ctx, rules, scoped) {
+  for (const tok of tokensOf(command)) {
     if (tok.startsWith('-') || tok.includes('://') || /^\/[a-z]$/i.test(tok)) continue;
-    const low = tok.replace(/\\/g, '/').toLowerCase();
+    const low = slashLow(tok);
     if (low === '/dev/null' || low === 'nul' || low === '/dev/stdout' || low === '/dev/stderr') continue;
-    const head = low.replace(/^\.\//, '').split('/')[0];
-    const pathLike = low.includes('/') || low.includes('..') || /^[a-z]:/.test(low) || forbidden.includes(low);
+    const bad = BAD_TOKEN.test(low);
+    const pathLike = bad || low.includes('/') || low.includes('..') || /^[a-z]:/.test(low);
     if (!pathLike) continue;
-    if (!isAbs(low) && !low.includes('..') && !forbidden.includes(head)) continue;
-    const zone = zoneOf(normPath(tok, cwd), root, forbidden);
+    const zone = checkPath(tok, ctx, { noDotDot: scoped });
     if (zone !== 'ok') return explain(zone, tok.slice(0, 60));
   }
   return null;
+}
+
+function classifyShell(command, ctx, rules, taskScoped) {
+  const askRule = () => rules.shellRules.find((r) => r.re.test(command));
+  if (!taskScoped) {
+    if (rules.writeVerbs.test(command)) {
+      if (!ctx.cwdInRegion) return { action: 'block', reason: 'Bị chặn: lệnh ghi khi thư mục làm việc nằm ngoài workspace/' };
+      const bad = shellPathViolation(command, ctx, rules, false);
+      if (bad) return { action: 'block', reason: bad };
+    }
+    const hit = askRule();
+    return hit ? { action: 'ask', reason: hit.reason } : { action: 'pass' };
+  }
+  // Agent công ty: danh sách cho phép.
+  if (rules.scopedBlockAny.test(command)) return { action: 'block', reason: 'Bị chặn: thay thế lệnh (`…`, $(…)) không được phép' };
+  const segments = splitSegments(command);
+  for (const seg of segments) {
+    const hit = rules.scopedBlock.find((r) => r.re.test(seg));
+    if (hit) return { action: 'block', reason: `Bị chặn: ${hit.reason}` };
+  }
+  const bad = shellPathViolation(command, ctx, rules, true);
+  if (bad) return { action: 'block', reason: bad };
+  const allowed = segments.length > 0 && segments.every((seg) => rules.scopedAllow.some((re) => re.test(seg)));
+  if (allowed) return { action: 'pass' };
+  const hit = askRule();
+  return { action: 'ask', reason: hit ? hit.reason : 'Lệnh ngoài danh sách cho phép của agent' };
 }
 
 // -> { action: 'pass' } | { action: 'block', reason } | { action: 'ask', reason }
 export function classify(payload, { root = DEFAULT_ROOT, rules = loadRules(), taskScoped = false } = {}) {
   const tool = String(payload.tool_name ?? '');
   const input = payload.tool_input && typeof payload.tool_input === 'object' ? payload.tool_input : {};
-  const normRoot = normPath(root, '');
-  const cwd = typeof payload.cwd === 'string' && isAbs(payload.cwd.replace(/\\/g, '/').toLowerCase()) ? normPath(payload.cwd, '') : normRoot;
-  const forbidden = rules.forbidden_dirs.map((d) => d.toLowerCase());
-  // Agent của công ty (có COMPANY_TASK_ID): chỉ được ghi trong cwd của lượt chạy (workspace/<goal_id>/).
-  let scope = normRoot;
-  if (taskScoped) {
-    const c = typeof payload.cwd === 'string' ? payload.cwd.replace(/\\/g, '/').toLowerCase() : '';
-    if (!isAbs(c) || !normPath(c, '').startsWith(`${normRoot.replace(/\/$/, '')}/workspace/`)) {
-      if (rules.write_tools.includes(tool)) return { action: 'block', reason: 'Bị chặn: không xác định được workspace của lượt chạy' };
-      scope = null;
-    } else scope = normPath(c, '');
-  }
-  const zoneFor = (p) => (scope ? zoneOf(normPath(p, cwd), scope, taskScoped ? [] : forbidden) : 'outside');
+  const normRoot = normPath(root, '').replace(/\/$/, '');
+  const cwdLow = typeof payload.cwd === 'string' ? slashLow(payload.cwd) : '';
+  const cwdNorm = isAbs(cwdLow) ? normPath(payload.cwd, '') : normRoot;
+  const wsRoot = `${normRoot}/workspace`;
+  const inWorkspace = isAbs(cwdLow) && (cwdNorm === wsRoot || cwdNorm.startsWith(`${wsRoot}/`)) && cwdNorm !== wsRoot;
 
+  // Vùng được ghi: agent công ty = cwd của lượt chạy (workspace/<goal>/); còn lại có COMPANY_TOKEN = workspace/ (F-05).
+  let region = null;
+  let regionOrig = null;
+  if (taskScoped) {
+    if (inWorkspace) { region = cwdNorm; regionOrig = payload.cwd; }
+  } else { region = wsRoot; regionOrig = join(String(root), 'workspace'); }
+  const ctx = { cwdNorm, cwdOrig: typeof payload.cwd === 'string' ? payload.cwd : null, region, regionOrig, cwdInRegion: Boolean(region) && (cwdNorm === region || cwdNorm.startsWith(`${region}/`)) };
+
+  if (taskScoped && rules.scoped_denied_tools.includes(tool)) {
+    return { action: 'block', reason: `Bị chặn: agent công ty không được dùng ${tool} (agent con tốn hạn mức)` };
+  }
   if (rules.write_tools.includes(tool)) {
     const p = input.file_path ?? input.notebook_path;
     if (typeof p !== 'string' || !p) return { action: 'block', reason: 'Bị chặn: lệnh ghi file không có đường dẫn hợp lệ' };
-    const zone = zoneFor(p);
+    if (!region) return { action: 'block', reason: 'Bị chặn: không xác định được workspace của lượt chạy' };
+    const zone = checkPath(p, ctx, { noDotDot: true });
     if (zone !== 'ok') return { action: 'block', reason: explain(zone, p.slice(0, 80)) };
     return { action: 'pass' };
   }
-  if (rules.shell_tools.includes(tool)) {
-    const command = String(input.command ?? '');
-    const bad = shellPathViolation(command, scope, cwd, rules, taskScoped);
-    if (bad) return { action: 'block', reason: bad };
-    const hit = rules.shellRules.find((r) => r.re.test(command));
-    if (hit) return { action: 'ask', reason: hit.reason };
+  if (taskScoped && rules.read_tools.includes(tool)) {
+    const readCtx = { ...ctx, region: normRoot, regionOrig: String(root) };
+    const forbidden = rules.read_forbidden_dirs.map((d) => d.toLowerCase());
+    const targets = [];
+    if (tool === 'Read') targets.push(input.file_path ?? input.notebook_path);
+    else {
+      if (input.path !== undefined) targets.push(input.path);
+      if (tool === 'Glob' && typeof input.pattern === 'string') targets.push(input.pattern.split(/[*?[{]/)[0] || '.');
+    }
+    for (const p of targets) {
+      if (typeof p !== 'string' || !p) { if (tool === 'Read') return { action: 'block', reason: 'Bị chặn: Read không có đường dẫn hợp lệ' }; continue; }
+      const zone = checkPath(p, readCtx, { forbidden });
+      if (zone !== 'ok') return { action: 'block', reason: explain(zone, p.slice(0, 80), 'đọc') };
+    }
     return { action: 'pass' };
+  }
+  if (rules.shell_tools.includes(tool)) {
+    if (taskScoped && !region) return { action: 'block', reason: 'Bị chặn: không xác định được workspace của lượt chạy' };
+    return classifyShell(String(input.command ?? ''), ctx, rules, taskScoped);
   }
   if (tool.startsWith(rules.mcp_tool_prefix)) {
     const name = tool.slice(rules.mcp_tool_prefix.length).toLowerCase();
@@ -127,14 +243,26 @@ async function askBackend(payload, reason, env) {
   }
 }
 
+// F-08: dấu vết "guard đã chạy trong phiên này". Lỗi ghi thì bỏ qua, quyết định vẫn tiếp tục.
+function markSeen(sessionId, root) {
+  try {
+    if (typeof sessionId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(sessionId)) return;
+    const dir = join(String(root), 'data', 'guard-seen');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, sessionId), '', { flag: 'a' });
+  } catch { /* bỏ qua */ }
+}
+
 // -> null (không can thiệp) | đối tượng JSON in ra cho Claude Code
 export async function decide(payload, { env = process.env, root = DEFAULT_ROOT, rules } = {}) {
   if (!env.COMPANY_TOKEN) return null;
+  const projectRoot = env.COMPANY_ROOT || root;
+  markSeen(payload?.session_id, projectRoot);
   const out = (decision, reason) => ({
     hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: decision, permissionDecisionReason: reason },
   });
   let verdict;
-  try { verdict = classify(payload ?? {}, { root: env.COMPANY_ROOT || root, rules, taskScoped: Boolean(env.COMPANY_TASK_ID) }); }
+  try { verdict = classify(payload ?? {}, { root: projectRoot, rules, taskScoped: Boolean(env.COMPANY_TASK_ID) }); }
   catch (e) { return out('deny', `Guard lỗi nên chặn: ${e.message}`); }
   if (verdict.action === 'pass') return null;
   if (verdict.action === 'block') return out('deny', verdict.reason);

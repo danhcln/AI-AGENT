@@ -37,14 +37,16 @@ try {
       $lines = Get-Content $log -ErrorAction SilentlyContinue
       if (-not $opened -and ($lines | Where-Object { $_ -match 'http://127\.0\.0\.1:\d+/\?token=\S+' })) {
         $url = [regex]::Match(($lines -join "`n"), 'http://127\.0\.0\.1:\d+/\?token=\S+').Value
-        Write-Host "Mở văn phòng: $url" -ForegroundColor Green
+        Write-Host 'Mở văn phòng trong trình duyệt (URL có token, không in ra màn hình).' -ForegroundColor Green
         Start-Process $url
         $opened = $true
       }
     }
   }
-  if (Test-Path $log) { Get-Content $log | Write-Host }
+  if (Test-Path $log) { Get-Content $log | ForEach-Object { $_ -replace 'token=\S+', 'token=***' } | Write-Host }
 } finally {
   if (-not $proc.HasExited) { & taskkill /PID $proc.Id /T /F | Out-Null }
+  # F-11: file log chứa URL có token, luôn xóa.
+  Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
 }
 exit $proc.ExitCode
