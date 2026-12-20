@@ -1,7 +1,8 @@
 // Đổi dòng stream-json thành LogEntry (contracts/log-entry.schema.json) cho nhật ký realtime (P4).
 // Che token 64 ký tự hex và mọi đường dẫn chứa data/; không ghi nội dung file. Chủ sở hữu: Orchestrator.
 
-const HEX64 = /\b[0-9a-f]{64}\b/gi;
+// Che mọi dãy hex >= 32 ký tự, kể cả dính chữ hoặc `_` (không dùng \b; F-15).
+const HEX64 = /[0-9a-f]{32,}/gi;
 const DATA_PATH = /[^\s"'`<>|]*\bdata[\\/][^\s"'`<>|]*/gi;
 
 export function redact(s) {
@@ -18,7 +19,8 @@ export function toolSummary(name, input) {
   const i = input && typeof input === 'object' ? input : {};
   const target = i.file_path ?? i.path ?? i.notebook_path ?? i.pattern ?? i.url ?? null;
   const cmd = i.command ?? null;
-  const detail = target ?? (cmd ? String(cmd).slice(0, 120) : '');
+  // Che trước rồi mới cắt, để token nằm ở chỗ cắt không lộ một phần (F-15).
+  const detail = target ?? (cmd ? redact(cmd).slice(0, 120) : '');
   return clip(detail ? `${name}: ${detail}` : String(name ?? 'tool'));
 }
 
