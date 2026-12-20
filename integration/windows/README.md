@@ -21,3 +21,7 @@ Script kiểm tra Node và `claude`, chạy `node app.mjs`, rồi mở trình du
 - Với agent công ty (có `COMPANY_TASK_ID`), lệnh shell theo **danh sách cho phép** (`scoped_allow` trong `risky-actions.json`: `node --test`, `npm test`, `git status|diff|add|commit|log|init`, `ls`, `cat`…); lệnh khác phải được Chủ tịch duyệt. Đổi thư mục, `node -e`, `python -c`, `powershell -c`, `bash -c`, `cmd /c`, tạo liên kết luôn bị chặn. Agent không đọc ngoài thư mục dự án hay trong `data/`, không dùng `Agent`/`Task`.
 - Guard tạo file rỗng `data/guard-seen/<session_id>` mỗi lần chạy để orchestrator biết guard có chạy.
 - `start.ps1` xóa file log tạm (có token) khi thoát và che token khi in log.
+
+## Rủi ro còn lại của agent công ty (QA & Security cần biết)
+- `node <file>.mjs`, `node --test`, `npm run <script>`, `python <file>.py` chạy **mã do chính agent viết** trong workspace; mã đó có thể gọi chương trình khác hoặc mạng mà guard không thấy (guard chỉ xét lệnh shell và công cụ, không xét hành vi bên trong chương trình). Đây là giới hạn của cách tiếp cận danh sách cho phép; chỉ khắc phục triệt để bằng sandbox ở cấp hệ điều hành (ví dụ chạy `node --permission` của Node, tài khoản Windows riêng). Guard đã bớt đường vòng: agent không ghi được vào `.git/` và `.claude/` của workspace (hook git, cấu hình, settings dự án), không dùng `git -c` (trừ `user.name`/`user.email` cho `commit`), không đổi thư mục, không chạy mã nội tuyến.
+- Mẫu trong `scoped_allow` là chuỗi **phân biệt hoa thường**; thêm mẫu có cờ như `-C`/`-c` thì không được dùng cờ `i`.

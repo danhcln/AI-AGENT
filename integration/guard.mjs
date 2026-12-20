@@ -17,7 +17,9 @@ export function loadRules(file = join(HERE, 'risky-actions.json')) {
     ...raw,
     shellRules: compile(raw.shell_patterns),
     scopedBlock: compile(raw.scoped_block ?? []),
-    scopedAllow: (raw.scoped_allow ?? []).map((s) => new RegExp(s, 'i')),
+    // Chuỗi: phân biệt hoa thường (L3: cờ `i` làm `-C` khớp cả `-c`). Đối tượng {pattern, flags}: chỉ cho lệnh đơn giản.
+    scopedAllow: (raw.scoped_allow ?? []).map((e) => (typeof e === 'string' ? new RegExp(e) : new RegExp(e.pattern, e.flags ?? ''))),
+    protectedDirs: (raw.scoped_protected_dirs ?? []).map((x) => x.toLowerCase()),
     scopedBlockAny: new RegExp(raw.scoped_block_any ?? '(?!)'),
     writeVerbs: new RegExp(raw.write_verbs_pattern, 'i'),
   };
@@ -58,11 +60,12 @@ const explain = (zone, shown, verb = 'ghi') => {
 const BAD_TOKEN = /^[~$%]|\$env:|\$\{|%[^%\s]+%/i;
 
 // Đoạn đường dẫn kết thúc bằng dấu chấm/dấu cách (Windows bỏ đi), tên 8.3 (~1), luồng NTFS (:), và `..` khi `noDotDot`.
-function segmentProblem(low, noDotDot, allowColon = false) {
+function segmentProblem(low, noDotDot, allowColon = false, protectedDirs = []) {
   const segs = low.replace(/^[a-z]:(?=\/|$)/, '').split('/');
   for (const seg of segs) {
     if (seg === '' || seg === '.') continue;
     if (seg === '..') { if (noDotDot) return 'có ..'; continue; }
+    if (protectedDirs.includes(seg)) return `thư mục ${seg} (hook/cấu hình chạy được chương trình)`;
     if (/[. ]$/.test(seg)) return 'đoạn kết thúc bằng dấu chấm hoặc dấu cách';
     if (/~\d/.test(seg)) return 'tên rút gọn 8.3';
     if (seg.includes(':')) {
@@ -92,10 +95,10 @@ function realOf(abs) {
 }
 
 // ctx: { cwdNorm, cwdOrig, region, regionOrig }. -> 'ok' | mã vùng để `explain`.
-function checkPath(p, ctx, { forbidden = [], noDotDot = false, allowColon = false } = {}) {
+function checkPath(p, ctx, { forbidden = [], noDotDot = false, allowColon = false, protectedDirs = [] } = {}) {
   const low = slashLow(p);
   if (BAD_TOKEN.test(low)) return 'outside';
-  const prob = segmentProblem(low, noDotDot, allowColon);
+  const prob = segmentProblem(low, noDotDot, allowColon, protectedDirs);
   if (prob) return `bad:${prob}`;
   const zone = zoneOf(normPath(p, ctx.cwdNorm), ctx.region, forbidden);
   if (zone !== 'ok') return zone;
@@ -138,9 +141,9 @@ function shellPathViolation(command, ctx, rules, scoped) {
     const low = slashLow(tok);
     if (low === '/dev/null' || low === 'nul' || low === '/dev/stdout' || low === '/dev/stderr') continue;
     const bad = BAD_TOKEN.test(low);
-    const pathLike = bad || low.includes('/') || low.includes('..') || /^[a-z]:/.test(low);
+    const pathLike = bad || low.includes('/') || low.includes('..') || /^[a-z]:/.test(low) || (scoped && rules.protectedDirs.includes(low));
     if (!pathLike) continue;
-    const zone = checkPath(tok, ctx, { noDotDot: scoped, allowColon });
+    const zone = checkPath(tok, ctx, { noDotDot: scoped, allowColon, protectedDirs: scoped ? rules.protectedDirs : [] });
     if (zone !== 'ok') return explain(zone, tok.slice(0, 60));
   }
   return null;
@@ -212,7 +215,7 @@ export function classify(payload, { root = DEFAULT_ROOT, rules = loadRules(), ta
     const p = input.file_path ?? input.notebook_path;
     if (typeof p !== 'string' || !p) return { action: 'block', reason: 'Bị chặn: lệnh ghi file không có đường dẫn hợp lệ' };
     if (!region) return { action: 'block', reason: 'Bị chặn: không xác định được workspace của lượt chạy' };
-    const zone = checkPath(p, ctx, { noDotDot: true });
+    const zone = checkPath(p, ctx, { noDotDot: true, protectedDirs: taskScoped ? rules.protectedDirs : [] });
     if (zone !== 'ok') return { action: 'block', reason: explain(zone, p.slice(0, 80)) };
     return { action: 'pass' };
   }
