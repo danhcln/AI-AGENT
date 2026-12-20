@@ -143,9 +143,10 @@ function textOfAssistant(ev) {
 }
 
 // Chạy một lượt. Trả về Promise kết quả; `.child` và `.kill()` gắn trên đối tượng trả về.
-// Kết quả: { ok, exitCode, signal, timedOut, killed, sessionId, resultText, isError, rateLimit, stderr, events, toolUses }
+// Kết quả: { ok, exitCode, signal, timedOut, killed, sessionId, resultText, isError, rateLimit, stderr, events, toolUses, usage, rateEvent }
+// onEvent(ev): gọi với mỗi dòng stream-json đã đọc (dùng cho nhật ký realtime).
 // input: chữ ghi vào stdin rồi đóng (prompt khi promptVia 'stdin'); không có thì đóng stdin ngay.
-export function runClaude({ command, args, cwd, env, timeoutMs, input = null, platform = process.platform, now = () => Date.now() }) {
+export function runClaude({ command, args, cwd, env, timeoutMs, input = null, platform = process.platform, now = () => Date.now(), onEvent = null }) {
   const [cmd, ...pre] = command;
   const isWin = platform === 'win32';
   const child = spawn(cmd, [...pre, ...args], {
@@ -155,7 +156,7 @@ export function runClaude({ command, args, cwd, env, timeoutMs, input = null, pl
   child.stdin?.end(input ?? undefined, 'utf8');
   const state = {
     sessionId: null, resultText: null, isError: false, lastAssistant: '', rateEvent: null,
-    stderr: '', events: 0, timedOut: false, killed: false, toolUses: 0,
+    stderr: '', events: 0, timedOut: false, killed: false, toolUses: 0, usage: null,
   };
   let buf = '';
   const onLine = (line) => {
@@ -164,6 +165,7 @@ export function runClaude({ command, args, cwd, env, timeoutMs, input = null, pl
     let ev;
     try { ev = JSON.parse(t); } catch { return; }
     state.events++;
+    if (onEvent) { try { onEvent(ev); } catch { /* nhật ký không được làm hỏng lượt chạy */ } }
     if (typeof ev.session_id === 'string' && ev.session_id) state.sessionId = ev.session_id;
     if (ev.type === 'assistant') {
       const c = ev?.message?.content;
@@ -173,6 +175,7 @@ export function runClaude({ command, args, cwd, env, timeoutMs, input = null, pl
     } else if (ev.type === 'result') {
       state.resultText = typeof ev.result === 'string' ? ev.result : state.lastAssistant;
       state.isError = ev.is_error === true || (typeof ev.subtype === 'string' && ev.subtype !== 'success');
+      if (ev.usage && typeof ev.usage === 'object') state.usage = ev.usage;
     } else if (ev.type === 'rate_limit_event' || ev.rate_limit_info) {
       const info = ev.rate_limit_info ?? ev;
       // Giữ sự kiện "bị giới hạn" đầu tiên; sự kiện "allowed" sau đó không xóa nó.
@@ -215,7 +218,7 @@ export function runClaude({ command, args, cwd, env, timeoutMs, input = null, pl
         sessionId: state.sessionId, resultText, isError: state.isError,
         rateLimit: state.timedOut || state.killed ? null : rateLimit,
         stderr: spawnError ? `${spawnError.message}\n${state.stderr}` : state.stderr, events: state.events,
-        toolUses: state.toolUses, pid: child.pid ?? null,
+        toolUses: state.toolUses, pid: child.pid ?? null, usage: state.usage, rateEvent: state.rateEvent,
       });
     });
   });
