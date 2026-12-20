@@ -4,7 +4,8 @@ Các phần chép hoặc chỉnh sửa từ dự án nguồn mở được liệ
 
 | Phần trong repo | Nguồn | Commit | Giấy phép |
 |---|---|---|---|
-| _(chưa có)_ | | | |
+| `.claude/skills/handoff/SKILL.md` | agency-agents `strategy/coordination/handoff-templates.md` (rút gọn, dịch, viết lại) | `dca2ec4dfad654e7e0b355786aa79566ecdeb7d1` | MIT |
+| `.claude/skills/evidence-check/SKILL.md` | agency-agents `testing/testing-reality-checker.md` (tham khảo ý, viết lại) | `dca2ec4dfad654e7e0b355786aa79566ecdeb7d1` | MIT |
 
 ## Văn bản giấy phép
 
