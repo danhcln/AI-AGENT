@@ -72,7 +72,7 @@ test('nhật ký: che token 64 hex và đường dẫn data/ ở các dạng th�
   assert.ok(!e.text.includes('BÍ MẬT'));
 });
 
-test('F-15 (todo): nhật ký lộ một phần token khi lệnh bị cắt 120 ký tự trước khi che, hoặc token dính chữ/gạch dưới', { todo: 'F-15 chưa sửa' }, () => {
+test('F-15: nhật ký lộ một phần token khi lệnh bị cắt 120 ký tự trước khi che, hoặc token dính chữ/gạch dưới', () => {
   const cmd = `curl -s -X POST http://127.0.0.1:4317/api/approvals/A-20261220-001/decision -H "authorization: Bearer ${HEX}"`;
   const s = toolSummary('Bash', { command: cmd });
   assert.ok(!/[0-9a-f]{16,}/i.test(s), `lộ ${s.match(/[0-9a-f]{16,}/i)?.[0].length} ký tự đầu của token: ${s}`);

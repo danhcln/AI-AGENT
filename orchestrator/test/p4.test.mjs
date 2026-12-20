@@ -86,7 +86,8 @@ test('việc trực tiếp: không gọi CEO, chạy + QA, goal done, có starte
   const n = s.store.getTask(t.id);
   assert.equal(n.status, 'done');
   assert.ok(n.started_at && n.finished_at && n.finished_at >= n.started_at);
-  assert.match(s.store.getMemory('engineering'), new RegExp(`^\\d{4}-\\d{2}-\\d{2} ${t.id}: Viết a → Đã viết a\\.md`, 'm'));
+  assert.match(s.store.getMemory('engineering'), new RegExp(`^\\d{4}-\\d{2}-\\d{2} ${t.id}: Viết a → đạt QA; sản phẩm: a\\.md$`, 'm'));
+  assert.ok(!/Đã viết a/.test(s.store.getMemory('engineering')), 'ghi nhớ không chứa văn bản của agent (F-20)');
   await s.close();
 });
 
@@ -118,7 +119,9 @@ test('nhân viên: model của roster ghi đè model phòng; agent enabled:false
   const call = s.calls().find((c) => c.agent === 'engineering');
   assert.equal(call.args[call.args.indexOf('--model') + 1], 'opus');
   await new Promise((res) => setTimeout(res, 300));
-  assert.equal(s.store.getTask(r.t.id).status, 'queued');
+  // F-21: phòng không có trưởng phòng đang làm thì blocked.
+  assert.equal(s.store.getTask(r.t.id).status, 'blocked');
+  assert.equal(s.store.getTask(r.t.id).error, 'Phòng không có nhân sự đang làm');
   assert.equal(s.calls().filter((c) => c.agent === 'rnd').length, 0);
   // Cho đi làm lại: tiến trình chạy tiếp
   s.p4.roster = { ...roster, agents: [roster.agents[0], { ...roster.agents[1], enabled: true }] };
@@ -141,6 +144,36 @@ test('hủy việc đang chạy: dừng tiến trình, không QA, có finished_a
   await new Promise((res) => setTimeout(res, 300));
   assert.equal(s.store.getTask(t.id).status, 'cancelled');
   assert.equal(s.calls().filter((c) => c.agent === 'qa').length, 0);
+  await s.close();
+});
+
+test('F-21: việc của agent nghỉ chuyển cho trưởng phòng và ghi LogEntry system', async () => {
+  const roster = { company: 'x', agents: [
+    { agent_id: 'rnd', department: 'rnd', display_name: 'R&D', desk: 0, role: 'lead', enabled: true },
+    { agent_id: 'rnd-2', department: 'rnd', display_name: 'R&D 2', desk: 1, role: 'staff', enabled: false },
+  ] };
+  const s = await setup({ rnd: [{ result: 'ok' }], qa: [PASS] }, {}, roster);
+  const { t } = direct(s, { department: 'rnd', agent: 'rnd-2' });
+  await s.orch.start();
+  await waitFor(() => s.store.getTask(t.id).status === 'done', 15_000, 'rnd done');
+  assert.equal(s.store.getTask(t.id).agent, 'rnd');
+  assert.ok(s.logs.some((l) => l.kind === 'system' && l.task_id === t.id && /rnd-2/.test(l.text)));
+  await s.close();
+});
+
+test('F-19: hủy việc đang ở qa_review thì dừng QA, kết quả QA không được ghi, việc giữ cancelled', async () => {
+  const s = await setup({ engineering: [{ result: 'ok', writeFiles: { 'a.md': 'x' } }], qa: [{ hang: true }] });
+  const { t } = direct(s);
+  await s.orch.start();
+  const call = await waitFor(() => s.calls().find((c) => c.agent === 'qa'), 10_000, 'QA chạy');
+  await waitFor(() => s.store.getTask(t.id).status === 'qa_review');
+  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  s.store.updateTask(t.id, { status: 'cancelled' });
+  await waitFor(() => !alive(call.pid), 10_000, 'QA dừng');
+  await new Promise((res) => setTimeout(res, 300));
+  const n = s.store.getTask(t.id);
+  assert.equal(n.status, 'cancelled');
+  assert.equal(n.qa?.verdict ?? null, null);
   await s.close();
 });
 

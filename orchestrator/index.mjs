@@ -549,9 +549,10 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
     emit({ agent_id: qd.agent, department: qd.id, status: 'idle', task_id: id, detail: `QA ${id}: ${parsed.verdict}` });
     if (parsed.verdict === 'pass') {
       const n = store.updateTask(id, { ...fin(), status: 'done', qa, error: null });
-      const summary = cut(readResult(n).split('\n').find((l) => l.trim()) ?? '', 200);
       try {
-        store.appendMemory(n.agent, `${new Date().toISOString().slice(0, 10)} ${n.id}: ${cut(n.title, 100)} → ${redactLine(summary) || 'đạt QA'}`);
+        // F-20: chỉ dữ kiện hệ thống (ngày, mã, tiêu đề, đạt QA, deliverables); không văn bản của agent.
+        const files = (n.deliverables ?? []).slice(0, 5).map((f) => redactLine(f)).join(', ');
+        store.appendMemory(n.agent, `${new Date().toISOString().slice(0, 10)} ${n.id}: ${cut(redactLine(n.title), 100)} → đạt QA${files ? `; sản phẩm: ${files}` : ''}`);
       } catch (e) { warn('Không ghi được bộ nhớ:', e.message); }
       const ceo = ceoInfo();
       emitTask(n, 'done', `${n.id} đạt QA`, { kind: 'report', from: n.agent, to: ceo.agent_id });
@@ -730,6 +731,22 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
       .sort((a, b) => rank(a) - rank(b) || String(a.created_at).localeCompare(String(b.created_at)));
     const disabled = new Set((() => { try { return store.getRoster().agents.filter((a) => a.enabled === false).map((a) => a.agent_id); } catch { return []; } })());
     const byId = new Map(store.listTasks().map((t) => [t.id, t]));
+    // F-21: việc của agent nghỉ chuyển cho trưởng phòng; không có thì blocked.
+    if (disabled.size) {
+      for (const t of tasks) {
+        if (active.has(`task:${t.id}`)) continue;
+        const cur = store.getTask(t.id);
+        if (!['queued', 'needs_rework', 'waiting_approval'].includes(cur.status) || !disabled.has(cur.agent)) continue;
+        const lead = (() => { try { return store.getRoster().agents.find((a) => a.department === cur.department && a.role === 'lead' && a.enabled !== false); } catch { return null; } })();
+        if (lead) {
+          const n = store.updateTask(cur.id, { agent: lead.agent_id });
+          logNow({ agent_id: lead.agent_id, task_id: n.id }, 'system', `${n.id} chuyển từ ${cur.agent} (đã nghỉ) sang trưởng phòng ${lead.agent_id}`);
+        } else if (cur.status !== 'blocked') {
+          const n = store.updateTask(cur.id, { status: 'blocked', error: 'Phòng không có nhân sự đang làm' });
+          emitTask(n, 'blocked', `${n.id}: Phòng không có nhân sự đang làm`);
+        }
+      }
+    }
     for (const pass of [1, 2]) {
       for (const t of tasks) {
         if (!free()) return;

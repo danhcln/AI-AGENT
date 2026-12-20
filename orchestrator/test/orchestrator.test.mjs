@@ -165,7 +165,7 @@ test('kế hoạch hợp lệ (có khối ```json) → chạy đúng thứ tự 
   assert.match(eng.prompt, /Đã viết b\.md/);
   assert.equal(eng.args[eng.args.indexOf('--allowedTools') + 1].includes(','), true);
   assert.equal(s.store.lookupSession(eng.session_id).task_id, tasks[2].id);
-  assert.match(s.store.getMemory('engineering'), /Đã viết c\.md/);
+  assert.match(s.store.getMemory('engineering'), /đạt QA; sản phẩm: .*c\.md/);
 
   const st = s.events.filter((e) => e.type === 'status' && e.payload.source === 'orchestrator').map((e) => e.payload);
   assert.ok(st.some((e) => e.link?.kind === 'handoff' && e.link.from === 'ceo' && e.link.to === 'engineering'));
