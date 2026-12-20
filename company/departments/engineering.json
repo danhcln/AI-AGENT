@@ -1,0 +1,30 @@
+{
+  "id": "engineering",
+  "name": "Kỹ thuật",
+  "role": "Xây dựng sản phẩm: mã, giao diện, tự động hóa, kiểm thử và triển khai trong thư mục làm việc",
+  "agent": "engineering",
+  "model": "sonnet",
+  "effort": "medium",
+  "max_turns": 40,
+  "max_minutes": 45,
+  "tools": [
+    "Read",
+    "Grep",
+    "Glob",
+    "Write",
+    "Edit",
+    "Bash"
+  ],
+  "deny": [
+    "WebFetch"
+  ],
+  "skills": [
+    "handoff",
+    "evidence-check"
+  ],
+  "quality_gate": [
+    "Mã chạy được và có cách kiểm chứng (lệnh hoặc kiểm thử)",
+    "Chỉ ghi trong workspace của mục tiêu",
+    "Không push, không cài gói toàn cục, không xóa hàng loạt nếu chưa được duyệt"
+  ]
+}

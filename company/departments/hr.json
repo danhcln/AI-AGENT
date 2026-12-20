@@ -1,0 +1,29 @@
+{
+  "id": "hr",
+  "name": "Nhân sự",
+  "role": "Mô tả vai trò, quy trình làm việc và quy tắc phối hợp giữa các nhân sự AI",
+  "agent": "hr",
+  "model": "haiku",
+  "effort": "low",
+  "max_turns": 12,
+  "max_minutes": 12,
+  "tools": [
+    "Read",
+    "Grep",
+    "Glob",
+    "Write",
+    "Edit"
+  ],
+  "deny": [
+    "Bash",
+    "WebFetch"
+  ],
+  "skills": [
+    "handoff"
+  ],
+  "quality_gate": [
+    "Mô tả vai trò nêu rõ quyền hạn và giới hạn",
+    "Không đụng tới file cấu hình công ty",
+    "Nội dung nội bộ, không chứa dữ liệu cá nhân thật"
+  ]
+}

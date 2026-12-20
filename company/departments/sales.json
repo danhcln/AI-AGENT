@@ -1,0 +1,29 @@
+{
+  "id": "sales",
+  "name": "Kinh doanh",
+  "role": "Tìm hiểu nhu cầu khách hàng, xác định cơ hội và chuẩn bị nội dung chốt hợp đồng",
+  "agent": "sales",
+  "model": "sonnet",
+  "effort": "medium",
+  "max_turns": 20,
+  "max_minutes": 20,
+  "tools": [
+    "Read",
+    "Grep",
+    "Glob",
+    "Write",
+    "Edit"
+  ],
+  "deny": [
+    "Bash",
+    "WebFetch"
+  ],
+  "skills": [
+    "handoff"
+  ],
+  "quality_gate": [
+    "Sản phẩm nằm trong workspace của mục tiêu",
+    "Không hứa giá hay cam kết thay Chủ tịch",
+    "Nêu rõ giả định về khách hàng"
+  ]
+}

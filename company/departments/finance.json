@@ -1,0 +1,29 @@
+{
+  "id": "finance",
+  "name": "Tài chính",
+  "role": "Lập báo giá, dự toán chi phí và theo dõi hiệu quả tài chính của dự án",
+  "agent": "finance",
+  "model": "haiku",
+  "effort": "low",
+  "max_turns": 15,
+  "max_minutes": 15,
+  "tools": [
+    "Read",
+    "Grep",
+    "Glob",
+    "Write",
+    "Edit"
+  ],
+  "deny": [
+    "Bash",
+    "WebFetch"
+  ],
+  "skills": [
+    "handoff"
+  ],
+  "quality_gate": [
+    "Bảng chi phí có đơn vị, số lượng, đơn giá và tổng",
+    "Mọi phép tính kiểm lại được",
+    "Ghi rõ giả định và là bản nháp chờ Chủ tịch duyệt"
+  ]
+}

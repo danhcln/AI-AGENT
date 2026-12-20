@@ -1,0 +1,29 @@
+{
+  "id": "customer-success",
+  "name": "Chăm sóc khách hàng",
+  "role": "Hỗ trợ khách hàng sau bán, soạn phản hồi, hướng dẫn sử dụng và theo dõi mức hài lòng",
+  "agent": "customer-success",
+  "model": "haiku",
+  "effort": "low",
+  "max_turns": 15,
+  "max_minutes": 15,
+  "tools": [
+    "Read",
+    "Grep",
+    "Glob",
+    "Write",
+    "Edit"
+  ],
+  "deny": [
+    "Bash",
+    "WebFetch"
+  ],
+  "skills": [
+    "handoff"
+  ],
+  "quality_gate": [
+    "Phản hồi đúng giọng lịch sự, rõ bước làm",
+    "Không cam kết ngoài chính sách",
+    "Không gửi trực tiếp cho khách"
+  ]
+}
