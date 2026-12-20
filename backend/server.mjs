@@ -16,6 +16,9 @@ const MIME = {
   '.woff2': 'font/woff2', '.glb': 'model/gltf-binary',
 };
 const MAX_BODY = 1024 * 1024;
+const MAX_BODY_CHAIRMAN = 64 * 1024; // route quản lý P4
+const AGENT_ID_RE = /^[a-z][a-z0-9-]*$/;
+const TASK_ID_RE = /^T-[0-9]{8}-[0-9]{3,}$/;
 const MAX_SSE_CLIENTS = 16;
 const MAX_SSE_BACKLOG = 1024 * 1024; // byte chưa gửi được: quá ngưỡng thì đóng kết nối chậm
 const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; object-src 'none'; frame-ancestors 'none'";
@@ -87,16 +90,21 @@ export function createHttpServer({ backend, officeDir, mapHook }) {
   }
 
   // lenient: thân hỏng hoặc không phải object thì trả null thay vì lỗi (dùng cho /hook, luôn trả 200).
-  function readJson(req, { lenient = false } = {}) {
+  function readJson(req, { lenient = false, max = MAX_BODY } = {}) {
     return new Promise((ok, fail) => {
       let size = 0;
       const chunks = [];
+      let tooBig = false;
       req.on('data', (c) => {
         size += c.length;
-        if (size > MAX_BODY) { fail(new HttpError(413, 'Nội dung quá lớn')); req.destroy(); return; }
+        if (size > max) {
+          if (!tooBig) { tooBig = true; chunks.length = 0; fail(new HttpError(413, 'Nội dung quá lớn')); } // phần còn lại bị bỏ
+          return;
+        }
         chunks.push(c);
       });
       req.on('end', () => {
+        if (tooBig) return;
         if (!chunks.length) { ok({}); return; }
         try {
           const v = JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -187,7 +195,7 @@ export function createHttpServer({ backend, officeDir, mapHook }) {
     if (pathname === '/api/state' && m === 'GET') {
       return sendJson(res, 200, {
         roster: store.getRoster(), agents: bus.latestStatuses(), goals: store.listGoals(),
-        tasks: store.listTasks(), approvals: store.listApprovals(),
+        tasks: store.listTasks(), approvals: store.listApprovals(), usage: store.getUsage(),
       });
     }
     if (pathname === '/api/goals') {
@@ -197,6 +205,52 @@ export function createHttpServer({ backend, officeDir, mapHook }) {
         if (typeof body.text !== 'string' || !body.text.trim()) throw new HttpError(400, 'Thiếu text');
         return sendJson(res, 201, store.createGoal(body.text));
       }
+    }
+    if (pathname === '/api/tasks' && m === 'POST') {
+      return sendJson(res, 201, store.createDirectTask(await readJson(req, { max: MAX_BODY_CHAIRMAN })));
+    }
+    const tm = pathname.match(/^\/api\/tasks\/([^/]+)$/);
+    if (tm && m === 'PATCH') {
+      if (!TASK_ID_RE.test(tm[1])) throw new HttpError(400, 'Mã việc không hợp lệ');
+      return sendJson(res, 200, store.setTaskByChairman(tm[1], await readJson(req, { max: MAX_BODY_CHAIRMAN })));
+    }
+    if (pathname === '/api/logs' && m === 'GET') {
+      const lim = url.searchParams.get('limit');
+      if (lim !== null && !/^[0-9]+$/.test(lim)) throw new HttpError(400, 'limit không hợp lệ');
+      return sendJson(res, 200, store.listLogs({
+        task_id: url.searchParams.get('task_id') || undefined, agent_id: url.searchParams.get('agent_id') || undefined,
+        limit: lim === null ? undefined : Number(lim),
+      }));
+    }
+    if (pathname === '/api/usage' && m === 'GET') return sendJson(res, 200, store.getUsage());
+    if (pathname === '/api/kpi' && m === 'GET') {
+      const d = url.searchParams.get('days');
+      return sendJson(res, 200, store.kpi(d === null ? {} : { days: /^[0-9]+$/.test(d) ? Number(d) : NaN }));
+    }
+    const mm = pathname.match(/^\/api\/memory\/([^/]+)$/);
+    if (mm && (m === 'GET' || m === 'PUT')) {
+      const id = mm[1];
+      if (!AGENT_ID_RE.test(id)) throw new HttpError(400, 'agent_id không hợp lệ');
+      if (!store.getRoster().agents.some((a) => a.agent_id === id)) throw new HttpError(404, `Không có agent ${id}`);
+      if (m === 'GET') return sendJson(res, 200, { agent_id: id, text: store.getMemory(id) });
+      const body = await readJson(req, { max: MAX_BODY_CHAIRMAN });
+      if (typeof body.text !== 'string') throw new HttpError(400, 'Thiếu text');
+      store.setMemory(id, body.text);
+      return sendJson(res, 200, { agent_id: id, text: store.getMemory(id) });
+    }
+    if (pathname === '/api/roster/agents' && m === 'POST') {
+      const body = await readJson(req, { max: MAX_BODY_CHAIRMAN });
+      if ('enabled' in body || 'role' in body) throw new HttpError(400, 'Thêm nhân viên không nhận enabled hoặc role');
+      if (store.getRoster().agents.some((a) => a.agent_id === body.agent_id)) throw new HttpError(409, `agent_id ${body.agent_id} đã tồn tại`);
+      return sendJson(res, 201, store.upsertAgent(body));
+    }
+    const rm = pathname.match(/^\/api\/roster\/agents\/([^/]+)$/);
+    if (rm && m === 'PATCH') {
+      if (!AGENT_ID_RE.test(rm[1])) throw new HttpError(400, 'agent_id không hợp lệ');
+      const body = await readJson(req, { max: MAX_BODY_CHAIRMAN });
+      if ('agent_id' in body && body.agent_id !== rm[1]) throw new HttpError(400, 'Không được đổi agent_id');
+      if (!store.getRoster().agents.some((a) => a.agent_id === rm[1])) throw new HttpError(404, `Không có agent ${rm[1]}`);
+      return sendJson(res, 200, store.upsertAgent({ ...body, agent_id: rm[1] }));
     }
     if (pathname === '/api/tasks' && m === 'GET') {
       return sendJson(res, 200, store.listTasks({ goal_id: url.searchParams.get('goal_id') || undefined, status: url.searchParams.get('status') || undefined }));

@@ -7,6 +7,13 @@ import { join } from 'node:path';
 import { assertValid, check, fingerprint } from '../contracts/index.mjs';
 
 export const MEMORY_MAX_BYTES = 8 * 1024;
+export const LOG_MAX_LINES = 5000;
+const PRIORITIES = ['low', 'normal', 'high'];
+const MODELS = ['haiku', 'sonnet', 'opus'];
+const CANCELLABLE = ['queued', 'blocked', 'needs_rework', 'rate_limited', 'waiting_approval'];
+const RETRYABLE = ['failed', 'cancelled', 'needs_rework'];
+const IN_PROGRESS = ['queued', 'blocked', 'running', 'qa_review', 'waiting_approval', 'rate_limited'];
+const round1 = (n) => Math.round(n * 10) / 10;
 const AGENT_ID_RE = /^[a-z][a-z0-9-]*$/;
 
 export class StoreError extends Error {
@@ -73,7 +80,32 @@ export function createStore({ dataDir, root, bus }) {
   let sessions = {};
   if (existsSync(f('sessions.json'))) sessions = JSON.parse(readFileSync(f('sessions.json'), 'utf8'));
 
+  // Nhật ký: chỉ giữ LOG_MAX_LINES dòng gần nhất (cắt khi khởi động và khi file phình gấp rưỡi).
+  let logs = [];
+  let logFileLines = 0;
+  if (existsSync(f('logs.jsonl'))) {
+    for (const line of readFileSync(f('logs.jsonl'), 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      try { logs.push(JSON.parse(line)); } catch { /* bỏ dòng hỏng */ }
+    }
+    if (logs.length > LOG_MAX_LINES) logs = logs.slice(-LOG_MAX_LINES);
+    writeFileAtomic(f('logs.jsonl'), logs.map((l) => `${JSON.stringify(l)}\n`).join(''));
+  }
+  logFileLines = logs.length;
+  let usage = null;
+  if (existsSync(f('usage.json'))) {
+    try { usage = JSON.parse(readFileSync(f('usage.json'), 'utf8')); } catch { usage = null; }
+  }
+
   const save = (name, value) => writeFileAtomic(f(name), `${JSON.stringify(value, null, 2)}\n`);
+
+  function loadRosterOverride() {
+    if (!existsSync(f('roster.json'))) return [];
+    try {
+      const v = JSON.parse(readFileSync(f('roster.json'), 'utf8'));
+      return Array.isArray(v?.agents) ? v.agents.filter((a) => a && typeof a.agent_id === 'string') : [];
+    } catch { return []; }
+  }
 
   function nextId(prefix, list, pad) {
     const base = `${prefix}-${dateKey()}-`;
@@ -213,6 +245,156 @@ export function createStore({ dataDir, root, bus }) {
       return copy(a);
     },
 
+    createDirectTask(fields = {}) {
+      if (!fields || typeof fields !== 'object') throw invalid('Dữ liệu việc phải là object');
+      const { department, agent_id, title, brief, done_when, priority } = fields;
+      if (typeof department !== 'string' || !store.listDepartments().some((d) => d.id === department)) {
+        throw invalid('department không có trong danh sách phòng ban');
+      }
+      const roster = store.getRoster();
+      let agent = agent_id;
+      if (agent === undefined || agent === null || agent === '') {
+        const lead = roster.agents.find((a) => a.department === department && (a.role ?? 'lead') === 'lead' && a.enabled !== false);
+        if (!lead) throw invalid(`Phòng ${department} chưa có trưởng phòng đang làm việc`);
+        agent = lead.agent_id;
+      } else {
+        const a = roster.agents.find((x) => x.agent_id === agent);
+        if (!a || a.department !== department) throw invalid(`${agent} không thuộc phòng ${department}`);
+        if (a.enabled === false) throw invalid(`${agent} đã nghỉ, không nhận việc`);
+      }
+      if (typeof title !== 'string' || !title.trim()) throw invalid('Thiếu title');
+      if (typeof done_when !== 'string' || !done_when.trim()) throw invalid('Thiếu done_when');
+      if (priority !== undefined && !PRIORITIES.includes(priority)) throw invalid('priority phải là low, normal hoặc high');
+      const t = now();
+      const task = {
+        id: nextId('T', tasks, 3), goal_id: nextId('G', goals, 2), title: title.trim(), department, agent,
+        brief: typeof brief === 'string' ? brief : '', depends_on: [], done_when: done_when.trim(), status: 'queued',
+        attempts: 0, session_id: null, deliverables: [], qa: { verdict: null, notes: null }, approval_ids: [],
+        error: null, resume_at: null, source: 'direct', priority: priority ?? 'normal', started_at: null, finished_at: null,
+        created_at: t, updated_at: t,
+      };
+      const goal = {
+        id: task.goal_id, text: task.title, status: 'running', task_ids: [task.id], summary: null, error: null,
+        source: 'direct', created_at: t, updated_at: t,
+      };
+      validated('goal', goal);
+      validated('task', task);
+      goals.push(goal);
+      tasks.push(task);
+      save('goals.json', goals);
+      save('tasks.json', tasks);
+      emit('goal', copy(goal));
+      emit('task', copy(task));
+      return copy(task);
+    },
+    setTaskByChairman(id, patch = {}) {
+      const cur = find(tasks, id, 'việc');
+      if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw invalid('patch phải là object');
+      for (const k of Object.keys(patch)) if (k !== 'status' && k !== 'priority') throw invalid(`Không được đổi ${k}`);
+      if (patch.status === undefined && patch.priority === undefined) throw invalid('Cần status hoặc priority');
+      if (patch.priority !== undefined && !PRIORITIES.includes(patch.priority)) throw invalid('priority phải là low, normal hoặc high');
+      if (patch.status !== undefined && patch.status !== 'cancelled' && patch.status !== 'queued') {
+        throw invalid('status chỉ được đổi sang cancelled hoặc queued');
+      }
+      const next = { ...cur, updated_at: now() };
+      if (patch.priority !== undefined) next.priority = patch.priority;
+      if (patch.status === 'cancelled') {
+        if (!CANCELLABLE.includes(cur.status)) throw conflict(`Không hủy được việc đang ở trạng thái ${cur.status}`);
+        next.status = 'cancelled';
+        next.finished_at = next.finished_at ?? now();
+      } else if (patch.status === 'queued') {
+        if (!RETRYABLE.includes(cur.status)) throw conflict(`Không thử lại được việc đang ở trạng thái ${cur.status}`);
+        next.status = 'queued';
+        next.error = null;
+        next.resume_at = null;
+      }
+      validated('task', next);
+      Object.assign(cur, next);
+      save('tasks.json', tasks);
+      emit('task', copy(cur));
+      return copy(cur);
+    },
+
+    appendLog(entry) {
+      validated('log-entry', entry);
+      const line = { ...entry };
+      appendFileSync(f('logs.jsonl'), `${JSON.stringify(line)}\n`);
+      logs.push(line);
+      logFileLines += 1;
+      if (logs.length > LOG_MAX_LINES) logs = logs.slice(-LOG_MAX_LINES);
+      if (logFileLines > LOG_MAX_LINES * 1.5) {
+        writeFileAtomic(f('logs.jsonl'), logs.map((l) => `${JSON.stringify(l)}\n`).join(''));
+        logFileLines = logs.length;
+      }
+      emit('log', copy(line));
+      return copy(line);
+    },
+    listLogs({ task_id, agent_id, limit = 200 } = {}) {
+      const n = Math.min(Math.max(Math.trunc(Number(limit)) || 200, 1), LOG_MAX_LINES);
+      const rows = logs.filter((l) => (!task_id || l.task_id === task_id) && (!agent_id || l.agent_id === agent_id));
+      return copy(rows.slice(-n));
+    },
+
+    setUsage(u) {
+      validated('usage', u);
+      usage = copy(u);
+      save('usage.json', usage);
+      emit('usage', copy(usage));
+      return copy(usage);
+    },
+    getUsage: () => (usage ? copy(usage) : null),
+
+    setMemory(agent_id, text) {
+      if (typeof agent_id !== 'string' || !AGENT_ID_RE.test(agent_id)) throw invalid('agent_id không hợp lệ');
+      if (typeof text !== 'string') throw invalid('text phải là chuỗi');
+      const p = join(dataDir, 'memory', `${agent_id}.md`);
+      if (!text.trim()) {
+        if (existsSync(p)) unlinkSync(p);
+        return '';
+      }
+      if (Buffer.byteLength(text, 'utf8') > MEMORY_MAX_BYTES) throw invalid(`Ghi nhớ tối đa ${MEMORY_MAX_BYTES} byte`);
+      writeFileAtomic(p, text);
+      return text;
+    },
+
+    kpi({ days = 7 } = {}) {
+      const d = Number(days);
+      if (!Number.isInteger(d) || d < 1 || d > 365) throw invalid('days phải là số nguyên từ 1 đến 365');
+      const since = new Date(Date.now() - d * 86400000).toISOString();
+      const inRange = tasks.filter((t) => t.created_at >= since);
+      const minutes = (t) => (t.started_at && t.finished_at
+        ? (Date.parse(t.finished_at) - Date.parse(t.started_at)) / 60000 : null);
+      const avg = (list) => {
+        const m = list.map(minutes).filter((x) => x !== null && x >= 0);
+        return m.length ? round1(m.reduce((a, b) => a + b, 0) / m.length) : null;
+      };
+      const departments = store.listDepartments().map((dep) => {
+        const ts = inRange.filter((t) => t.department === dep.id);
+        const ids = new Set(ts.map((t) => t.id));
+        const done = ts.filter((t) => t.status === 'done');
+        const reviewed = ts.filter((t) => t.qa?.verdict);
+        return {
+          department: dep.id,
+          done: done.length,
+          failed: ts.filter((t) => t.status === 'failed').length,
+          cancelled: ts.filter((t) => t.status === 'cancelled').length,
+          in_progress: ts.filter((t) => IN_PROGRESS.includes(t.status)).length,
+          rework: ts.filter((t) => t.status === 'needs_rework').length,
+          qa_pass_rate: reviewed.length ? Math.round(done.filter((t) => t.qa.verdict === 'pass').length / reviewed.length * 1000) / 1000 : null,
+          avg_minutes: avg(done),
+          approvals: approvals.filter((a) => a.task_id && ids.has(a.task_id)).length,
+        };
+      });
+      const agents = store.getRoster().agents.map((a) => {
+        const ts = inRange.filter((t) => t.agent === a.agent_id);
+        const done = ts.filter((t) => t.status === 'done');
+        return {
+          agent_id: a.agent_id, done: done.length, failed: ts.filter((t) => t.status === 'failed').length, avg_minutes: avg(done),
+        };
+      });
+      return { since, departments, agents };
+    },
+
     registerSession(session_id, info) {
       sessions[session_id] = {
         agent_id: info.agent_id, department: info.department, task_id: info.task_id ?? null,
@@ -241,13 +423,72 @@ export function createStore({ dataDir, root, bus }) {
 
     getRoster() {
       const p = join(root, 'company', 'roster.json');
-      if (!existsSync(p)) {
-        return {
+      const base = existsSync(p)
+        ? assertValid('roster', JSON.parse(readFileSync(p, 'utf8')))
+        : {
           company: 'AI Solutions',
           agents: [{ agent_id: 'ceo', department: 'executive', display_name: 'CEO', title: 'Giám đốc điều hành', desk: 0 }],
         };
+      const over = loadRosterOverride();
+      if (!over.length) return base;
+      const agents = base.agents.map((a) => {
+        const o = over.find((x) => x.agent_id === a.agent_id);
+        return o ? { ...a, ...o } : a;
+      });
+      for (const o of over) if (!agents.some((a) => a.agent_id === o.agent_id)) agents.push({ ...o });
+      return assertValid('roster', { ...base, agents });
+    },
+    upsertAgent(fields) {
+      if (!fields || typeof fields !== 'object' || Array.isArray(fields)) throw invalid('Dữ liệu nhân viên phải là object');
+      const ALLOWED = ['agent_id', 'department', 'display_name', 'title', 'color', 'desk', 'model', 'enabled'];
+      for (const k of Object.keys(fields)) if (!ALLOWED.includes(k)) throw invalid(`Không có trường ${k}`);
+      const id = fields.agent_id;
+      if (typeof id !== 'string' || !AGENT_ID_RE.test(id)) throw invalid('agent_id không hợp lệ');
+      const roster = store.getRoster();
+      const cur = roster.agents.find((a) => a.agent_id === id);
+      const over = loadRosterOverride();
+      let rec;
+      if (cur) {
+        if ('department' in fields && fields.department !== cur.department) throw invalid('Không được đổi department');
+        rec = {};
+        for (const k of ['display_name', 'title', 'color', 'desk', 'model', 'enabled']) if (k in fields) rec[k] = fields[k];
+        if (!Object.keys(rec).length) throw invalid('Không có gì để sửa');
+        if ('desk' in rec) {
+          const clash = roster.agents.find((a) => a.agent_id !== id && a.desk === rec.desk && a.enabled !== false);
+          if (clash) throw conflict(`Bàn ${rec.desk} đã có ${clash.agent_id}`);
+        }
+        const prev = over.find((o) => o.agent_id === id);
+        rec = { ...(prev ?? {}), ...rec, agent_id: id };
+      } else {
+        if (typeof fields.department !== 'string' || !store.listDepartments().some((d) => d.id === fields.department)) {
+          throw invalid('department không có trong danh sách phòng ban');
+        }
+        if (typeof fields.display_name !== 'string' || !fields.display_name.trim()) throw invalid('Thiếu display_name');
+        let desk = fields.desk;
+        if (desk === undefined) {
+          const used = new Set(roster.agents.filter((a) => a.enabled !== false).map((a) => a.desk));
+          desk = 0;
+          while (used.has(desk)) desk += 1;
+        } else if (roster.agents.some((a) => a.desk === desk && a.enabled !== false)) {
+          throw conflict(`Bàn ${desk} đã có người`);
+        }
+        rec = { agent_id: id, department: fields.department, display_name: fields.display_name.trim(), desk, role: 'staff', enabled: true };
+        for (const k of ['title', 'color', 'model']) if (k in fields) rec[k] = fields[k];
+        if ('enabled' in fields) rec.enabled = fields.enabled;
       }
-      return assertValid('roster', JSON.parse(readFileSync(p, 'utf8')));
+      if ('model' in rec && !MODELS.includes(rec.model)) throw invalid('model phải là haiku, sonnet hoặc opus');
+      if ('enabled' in rec && typeof rec.enabled !== 'boolean') throw invalid('enabled phải là true hoặc false');
+      const next = over.filter((o) => o.agent_id !== id);
+      next.push(rec);
+      // Kiểm trên roster hiệu lực trước khi ghi.
+      const merged = roster.agents.filter((a) => a.agent_id !== id);
+      merged.push({ ...(cur ?? {}), ...rec });
+      const errors = check('roster', { company: roster.company, agents: merged });
+      if (errors.length) throw invalid(`Nhân viên không hợp lệ: ${errors.join('; ')}`);
+      writeFileAtomic(f('roster.json'), `${JSON.stringify({ agents: next }, null, 2)}\n`);
+      const result = store.getRoster();
+      emit('roster', copy(result));
+      return result;
     },
     getDepartment(id) {
       if (!AGENT_ID_RE.test(id)) throw invalid('id phòng ban không hợp lệ');
