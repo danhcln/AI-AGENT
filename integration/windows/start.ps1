@@ -27,6 +27,8 @@ Write-Host ''
 # 4. Chạy máy chủ; mở trình duyệt khi có dòng "Văn phòng: URL"
 $port = if ($env:COMPANY_PORT) { $env:COMPANY_PORT } else { '4317' }
 $env:COMPANY_PORT = $port
+# Xóa log cũ của lần chạy trước (chứa URL có token) nếu lần đó bị tắt đột ngột.
+Get-ChildItem -Path $env:TEMP -Filter 'ai-company-*.log' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 $log = Join-Path $env:TEMP ("ai-company-" + [guid]::NewGuid().ToString('N') + '.log')
 $proc = Start-Process -FilePath $node.Source -ArgumentList 'app.mjs' -WorkingDirectory $root -NoNewWindow -PassThru -RedirectStandardOutput $log
 $opened = $false

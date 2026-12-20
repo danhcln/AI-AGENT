@@ -156,7 +156,13 @@ function isSelfCd(seg, ctx) {
   if (!m || !ctx.region) return false;
   const target = m[1] ?? m[2] ?? m[3];
   if (!target || checkPath(target, ctx, { noDotDot: true }) !== 'ok') return false;
-  return normPath(target, ctx.cwdNorm) === ctx.region;
+  if (normPath(target, ctx.cwdNorm) !== ctx.region) return false;
+  // realpath: đường dẫn phải trỏ đúng vào cwd thật (symlink/junction khác thì không coi là không làm gì).
+  if (ctx.cwdOrig && isAbsolute(ctx.cwdOrig) && isAbsolute(target)) {
+    const a = realOf(target); const b = realOf(ctx.cwdOrig);
+    if (a && b && normPath(a, '') !== normPath(b, '')) return false;
+  }
+  return true;
 }
 
 function classifyShell(command, ctx, rules, taskScoped) {
@@ -175,16 +181,19 @@ function classifyShell(command, ctx, rules, taskScoped) {
   // Agent công ty: danh sách cho phép.
   if (rules.scopedBlockAny.test(command)) return { action: 'block', reason: 'Bị chặn: thay thế lệnh (`…`, $(…)) không được phép' };
   const segments = splitSegments(command);
-  for (const seg of segments) {
-    if (isSelfCd(seg, ctx)) continue;
+  // Chỉ đoạn ĐẦU TIÊN mới được là `cd <cwd>`; mọi cd khác bị chặn như F-01.
+  const selfCd = segments.length > 0 && isSelfCd(segments[0], ctx);
+  const effective = selfCd ? segments.slice(1) : segments;
+  if (effective.length === 0) return { action: 'pass' };
+  for (const seg of effective) {
     const hit = rules.scopedBlock.find((r) => r.re.test(seg));
     if (hit) return { action: 'block', reason: `Bị chặn: ${hit.reason}` };
   }
-  for (const seg of segments) {
+  for (const seg of effective) {
     const bad = shellPathViolation(seg, ctx, rules, true);
     if (bad) return { action: 'block', reason: bad };
   }
-  const allowed = segments.length > 0 && segments.every((seg) => isSelfCd(seg, ctx) || rules.scopedAllow.some((re) => re.test(seg)));
+  const allowed = effective.every((seg) => rules.scopedAllow.some((re) => re.test(seg)));
   if (allowed) return { action: 'pass' };
   const hit = askRule();
   return { action: 'ask', reason: hit ? hit.reason : 'Lệnh ngoài danh sách cho phép của agent' };

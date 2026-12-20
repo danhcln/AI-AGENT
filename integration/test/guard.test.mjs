@@ -341,3 +341,19 @@ test('L4: lệnh đọc trong workspace: grep, cmp, diff, git checkout -q -b, gi
     assert.equal(scBash(c), 'ask', c);
   }
 });
+
+// ---- L6: chỉ `cd <cwd>` ở đoạn đầu; printf/tee trong workspace ----
+test('L6: cd <cwd> đứng đầu thì bỏ qua, mọi cd khác vẫn bị chặn', () => {
+  assert.equal(scBash(`cd "${WS}" && git add .`), 'pass');
+  assert.equal(scBash(`cd ${WS}`), 'pass');
+  for (const c of [`cd "${WS}/.." && ls`, `cd "${WS}" && cd ..`, `ls && cd "${WS}"`, `cd "${WS}" && cd "${WS}" && ls`, 'cd ~', 'cd %USERPROFILE%',
+    'cd "$HOME"', `cd "${WS}\u0000x" && ls`, `cd "${WS}"; cd /tmp`, `cd "${WS}" && rm -rf x`]) {
+    assert.notEqual(scBash(c), 'pass', c);
+  }
+  for (const c of ['cd ~', 'cd %USERPROFILE%', `cd "${WS}/.." && ls`, `cd "${WS}" && cd ..`]) assert.equal(scBash(c), 'block', c);
+});
+
+test('L6: printf/tee ghi trong workspace được cho qua, ra ngoài thì chặn', () => {
+  for (const c of ['printf "a\\n" > out.txt', 'echo hi | tee out.txt', 'echo hi | tee -a sub/out.txt', `printf x | tee "${WS}/o.txt"`]) assert.equal(scBash(c), 'pass', c);
+  for (const c of ['printf x > ../o.txt', 'echo x | tee ../o.txt', 'echo x | tee /etc/x', 'printf x > ~/x', 'echo x | tee .claude/settings.json']) assert.equal(scBash(c), 'block', c);
+});
