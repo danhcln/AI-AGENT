@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { validate } from './validate.mjs';
 
-const NAMES = ['task', 'goal', 'approval', 'agent-status-event', 'plan', 'department', 'roster'];
+const NAMES = ['task', 'goal', 'approval', 'agent-status-event', 'plan', 'department', 'roster', 'log-entry', 'usage'];
 
 export const SCHEMAS = Object.freeze(Object.fromEntries(
   NAMES.map((n) => [n, JSON.parse(readFileSync(new URL(`./${n}.schema.json`, import.meta.url), 'utf8'))]),

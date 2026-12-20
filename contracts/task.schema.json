@@ -31,6 +31,10 @@
     "approval_ids": { "type": "array", "items": { "type": "string", "pattern": "^A-[0-9]{8}-[0-9]{3,}$" } },
     "error": { "type": ["string", "null"], "maxLength": 2000 },
     "resume_at": { "type": ["string", "null"], "format": "date-time", "description": "Khi rate_limited: thời điểm thử lại" },
+    "source": { "enum": ["plan", "direct"], "description": "plan: CEO lập; direct: Chủ tịch giao trực tiếp (P4). Thiếu thì coi là plan" },
+    "priority": { "enum": ["low", "normal", "high"], "description": "Thiếu thì coi là normal. Orchestrator chạy high trước (P4)" },
+    "started_at": { "type": ["string", "null"], "format": "date-time", "description": "Lần chạy đầu bắt đầu (KPI, P4)" },
+    "finished_at": { "type": ["string", "null"], "format": "date-time", "description": "Khi vào done/failed/cancelled (KPI, P4)" },
     "created_at": { "type": "string", "format": "date-time" },
     "updated_at": { "type": "string", "format": "date-time" }
   }

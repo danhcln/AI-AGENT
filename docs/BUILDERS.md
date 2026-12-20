@@ -4,6 +4,7 @@ Dự án: công ty AI Solutions gồm các nhân sự AI chạy bằng Claude Co
 
 ## Đọc gì trước
 1. `docs/03-kien-truc.md`: kiến trúc đã duyệt, phase, sở hữu file, MVP.
+   Việc thuộc P4 (văn phòng 3D v2, giao việc, Kanban, nhật ký, nhân sự, KPI, bộ nhớ, hạn mức): đọc thêm `docs/04-ke-hoach-p4.md` và `contracts/interfaces.md` mục 6.
 2. `contracts/interfaces.md` và `contracts/*.schema.json`: hợp đồng giữa các module.
 3. Không đọc lại hay nghiên cứu lại `docs/01`, `docs/02` trừ khi việc của bạn cần đúng một mục trong đó.
 
