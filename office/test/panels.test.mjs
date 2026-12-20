@@ -109,7 +109,7 @@ test('hạn mức: gọn trên thanh, giờ mở lại, mức cảnh báo', () =
   assert.equal(ok.short, 'Lượt 10/40');
   assert.equal(ok.level, 'ok');
   assert.deepEqual(ok.tokens, [['Đầu vào', '1.5k'], ['Đầu ra', '2.5M'], ['Đọc cache', '12']]);
-  assert.deepEqual(ok.byAgent[0], ['b', 5]);
+  assert.deepEqual(ok.byAgent[0], ['b', 5, 'b']);
   assert.equal(P.formatUsage({ ...base, runs_today: 32 }).level, 'warn');
   assert.equal(P.formatUsage({ ...base, runs_today: 40 }).level, 'full');
   const now = new Date(2026, 11, 20, 10, 0).getTime();
@@ -132,4 +132,14 @@ test('state: usage và roster từ snapshot và SSE', () => {
   assert.equal(applyEvent(s, { type: 'roster', payload: r2 }).state.roster, r2);
   assert.equal(applyEvent(s, { type: 'roster', payload: { lạ: 1 } }).state, s);
   assert.equal(loadSnapshot(createState(), { roster }).usage, null);
+});
+
+test('agentName: tên hiển thị từ roster, agent đã rời roster hiện mã; byAgent mang tên', async () => {
+  const P = await import('../js/panels.mjs');
+  const roster = { agents: [{ agent_id: 'ceo', display_name: 'Giám đốc' }] };
+  assert.equal(P.agentName(roster, 'ceo'), 'Giám đốc');
+  assert.equal(P.agentName(roster, 'old-agent'), 'old-agent');
+  assert.equal(P.agentName(null, 'ceo'), 'ceo');
+  const u = P.formatUsage({ runs_today: 3, max_runs_per_day: 40, running: 0, queued: 0, by_agent: { ceo: 2, 'old-agent': 1 } }, Date.now(), roster);
+  assert.deepEqual(u.byAgent, [['ceo', 2, 'Giám đốc'], ['old-agent', 1, 'old-agent']]);
 });

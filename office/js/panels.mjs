@@ -183,7 +183,13 @@ export function fmtTokens(n) {
 }
 
 // `now` (ms) để kiểm thử; giờ mở lại theo giờ máy.
-export function formatUsage(usage, now = Date.now()) {
+// Tên hiển thị của agent theo roster; không còn trong roster thì trả về mã.
+export function agentName(roster, id) {
+  const a = agentsOf(roster).find((x) => x.agent_id === id);
+  return a?.display_name || id;
+}
+
+export function formatUsage(usage, now = Date.now(), roster = null) {
   if (!usage) return { known: false, short: 'Hạn mức: chưa có số liệu', level: 'unknown', ratio: 0 };
   const ratio = Math.min(1, usage.runs_today / usage.max_runs_per_day);
   const rl = usage.rate_limit;
@@ -210,7 +216,7 @@ export function formatUsage(usage, now = Date.now()) {
     runs: `${usage.runs_today}/${usage.max_runs_per_day}`,
     tokens: [['Đầu vào', fmtTokens(t.input)], ['Đầu ra', fmtTokens(t.output)], ['Đọc cache', fmtTokens(t.cache_read)]],
     running: usage.running, queued: usage.queued,
-    byAgent: Object.entries(usage.by_agent ?? {}).sort((a, b) => b[1] - a[1]),
+    byAgent: Object.entries(usage.by_agent ?? {}).sort((a, b) => b[1] - a[1]).map(([id, n]) => [id, n, agentName(roster, id)]),
   };
 }
 

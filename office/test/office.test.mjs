@@ -131,3 +131,16 @@ test('chạm trần lượt chạy trong ngày: hiện thông báo trên trang, 
   const main = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'js', 'main.js'), 'utf8');
   assert.match(main, /systemNotices\(state\)/);
 });
+
+test('agent mới trong roster chưa có sự kiện: rảnh; chỉ offline khi máy chủ báo hoặc đã tắt/không có', () => {
+  let s = applyEvent(createState(), { type: 'roster', payload: { agents: [
+    { agent_id: 'new-1', department: 'engineering', display_name: 'KT mới' },
+    { agent_id: 'off-1', department: 'engineering', display_name: 'Tắt', enabled: false },
+    { agent_id: 'srv-off', department: 'qa', display_name: 'Q' },
+  ] } }).state;
+  assert.equal(agentStatus(s, 'new-1'), 'idle');
+  assert.equal(agentStatus(s, 'off-1'), 'offline');
+  assert.equal(agentStatus(s, 'nobody'), 'offline');
+  s = applyEvent(s, { type: 'status', payload: { agent_id: 'srv-off', status: 'offline', source: 'orchestrator', at: new Date().toISOString() } }).state;
+  assert.equal(agentStatus(s, 'srv-off'), 'offline');
+});

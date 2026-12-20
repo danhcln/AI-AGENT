@@ -66,10 +66,14 @@ export function hasPendingApproval(state, agentId) {
   return Object.values(state.approvals).some((a) => a.agent_id === agentId && a.status === 'pending');
 }
 
-// Trạng thái hiện tại của một agent trong roster (chưa có sự kiện thì ngoại tuyến).
+// Trạng thái hiện tại của một agent. Chưa có sự kiện: agent trong roster đang bật (`enabled` khác false)
+// là rảnh; chỉ ngoại tuyến khi máy chủ báo `offline` hoặc agent không có / đã tắt trong roster.
 export function agentStatus(state, agentId) {
   if (hasPendingApproval(state, agentId)) return 'waiting_approval';
-  return state.agents[agentId]?.status ?? 'offline';
+  const ev = state.agents[agentId]?.status;
+  if (ev) return ev;
+  const a = (state.roster?.agents ?? []).find((x) => x && x.agent_id === agentId);
+  return a && a.enabled !== false ? 'idle' : 'offline';
 }
 
 export function statusCounts(state) {
