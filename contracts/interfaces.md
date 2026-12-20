@@ -134,3 +134,66 @@ Cổng: cố định 4317 cho MVP. Đổi cổng thì phải đổi cả `COMPAN
 - Bảng duyệt: danh sách Approval `pending`, nút Duyệt / Từ chối gọi `POST /api/approvals/:id/decision`.
 - Ô nhập mục tiêu gọi `POST /api/goals`; danh sách việc theo mục tiêu.
 - three.js lưu cục bộ trong `office/vendor/` kèm giấy phép, không tải từ CDN.
+
+## 6. Bổ sung P4: văn phòng 3D v2 và công cụ quản lý (2026-12-20)
+
+Mọi thứ ở mục 1 đến 5 giữ nguyên. Phần dưới chỉ **thêm**; trường mới trong schema đều tùy chọn để dữ liệu cũ vẫn hợp lệ.
+
+### 6.1. Schema mới và trường mới
+- `log-entry.schema.json` (LogEntry), `usage.schema.json` (Usage). `contracts/index.mjs` có thêm hai tên `log-entry`, `usage`.
+- Task: `source` (`plan`|`direct`), `priority` (`low`|`normal`|`high`), `started_at`, `finished_at`.
+- Goal: `source` (`plan`|`direct`).
+- Roster agent: `role` (`lead`|`staff`), `model` (`haiku`|`sonnet`|`opus`), `enabled` (boolean).
+
+### 6.2. Backend: store thêm
+| Hàm | Ghi chú |
+|---|---|
+| `createDirectTask({ department, agent_id?, title, brief?, done_when, priority? })` | Tạo Goal `{ text: title, source: "direct", status: "running" }` và một Task `{ source: "direct", status: "queued" }` thuộc goal đó. `agent_id` thiếu thì là trưởng phòng (agent `role` lead của phòng); có thì phải là agent `enabled` cùng phòng, nếu không ném lỗi. Phát `goal` rồi `task` |
+| `setTaskByChairman(id, { status?, priority? })` | Chỉ cho: đổi `priority`; `status` → `cancelled` (từ `queued`, `blocked`, `needs_rework`, `rate_limited`, `waiting_approval`); `status` → `queued` (thử lại, từ `failed`, `cancelled`, `needs_rework`; tăng không đổi `attempts`). Việc `running` không hủy được qua đây (orchestrator dừng nó khi nhận task `cancelled`) |
+| `appendLog(entry)` | Kiểm schema LogEntry, ghi nối `data/logs.jsonl` (giữ tối đa 5000 dòng gần nhất, cắt khi khởi động), phát `log` |
+| `listLogs({ task_id?, agent_id?, limit = 200 })` | Mới nhất ở cuối |
+| `setUsage(usage)`, `getUsage()` | Kiểm schema Usage, lưu `data/usage.json`, phát `usage`. Chưa có thì `getUsage()` trả null |
+| `setMemory(agent_id, text)` | Thay toàn bộ ghi nhớ (tối đa 8 KB); text rỗng là xóa |
+| `getRoster()` (đổi) | Trả roster **hiệu lực** = `company/roster.json` gộp với `data/roster.json` (bản ghi đè của Chủ tịch, theo `agent_id`). Kết quả vẫn đúng `roster.schema.json` |
+| `upsertAgent(fields)` | Thêm nhân viên (`role` mặc định `staff`, `department` phải có trong `listDepartments()`, `desk` tự cấp ô trống nếu thiếu) hoặc sửa `display_name`, `title`, `color`, `desk`, `model`, `enabled`. Không đổi `agent_id`, `department` của agent có sẵn. Không xóa cứng: nghỉ việc là `enabled: false`. Ghi `data/roster.json`, phát `roster` |
+| `kpi({ days = 7 })` | Tính từ tasks, xem 6.4 |
+
+`bus` thêm loại sự kiện `log`, `usage`, `roster` (SSE cùng tên). `GET /api/state` thêm trường `usage` (có thể null).
+
+### 6.3. Backend: HTTP thêm (đều cần token Chủ tịch; agentToken bị 403)
+| Route | Mô tả |
+|---|---|
+| `POST /api/tasks` `{ department, agent_id?, title, brief?, done_when, priority? }` | Giao việc trực tiếp → `201 Task`. Lỗi dữ liệu → 400 kèm `error` tiếng Việt |
+| `PATCH /api/tasks/:id` `{ status?, priority? }` | Kanban: hủy, thử lại, đổi ưu tiên (quy tắc ở `setTaskByChairman`). Không hợp lệ → 409 |
+| `GET /api/logs?task_id=&agent_id=&limit=` | LogEntry[] |
+| `GET /api/usage` | Usage hoặc `null` |
+| `GET /api/kpi?days=` | xem 6.4 |
+| `GET /api/memory/:agent_id` | `{ agent_id, text }` |
+| `PUT /api/memory/:agent_id` `{ text }` | thay ghi nhớ |
+| `POST /api/roster/agents` `{ agent_id, department, display_name, title?, color?, desk?, model? }` | thêm nhân viên → `201` roster hiệu lực |
+| `PATCH /api/roster/agents/:agent_id` `{ display_name?, title?, color?, desk?, model?, enabled? }` | sửa / cho nghỉ |
+
+Body tối đa 64 KB. `agent_id` trong đường dẫn phải khớp `^[a-z][a-z0-9-]*$` (chặn `..`).
+
+### 6.4. KPI (`GET /api/kpi?days=7`)
+```json
+{ "since": "<ISO>", "departments": [ { "department": "engineering", "done": 4, "failed": 1, "cancelled": 0,
+  "in_progress": 2, "rework": 1, "qa_pass_rate": 0.8, "avg_minutes": 12.5, "approvals": 3 } ],
+  "agents": [ { "agent_id": "engineering", "done": 4, "failed": 1, "avg_minutes": 12.5 } ] }
+```
+`qa_pass_rate` = việc `done` có `qa.verdict = pass` / (việc đã qua QA), null nếu chưa có. `avg_minutes` tính từ `started_at` đến `finished_at`, null nếu chưa có. Chỉ tính việc có `created_at` trong khoảng `days`.
+
+### 6.5. Orchestrator thêm
+- **Việc trực tiếp:** nghe `task` có `source: "direct"` và `status: "queued"` (và khi khởi động, quét các việc như vậy). Không gọi CEO lập kế hoạch. Chạy như mọi việc khác (QA vẫn chấm theo `done_when`, guard và phê duyệt giữ nguyên). Goal `direct` thành `done`/`failed` theo việc của nó.
+- **Ưu tiên:** trong hàng đợi, `high` trước `normal` trước `low`, cùng mức thì cũ trước.
+- **Nhân viên:** `task.agent` là `agent_id` trong roster. Lệnh `claude` vẫn dùng `--agent <dept.agent>` (hồ sơ của phòng) nhưng `--model` lấy `roster.model` nếu có, không thì `dept.model`. Agent `enabled: false` không nhận việc mới.
+- **Hủy:** nhận `task` `cancelled` của việc đang chạy thì dừng tiến trình (như hết giờ), không chạy QA.
+- **Nhật ký:** mỗi dòng stream-json có ích thành một LogEntry qua `store.appendLog`: `start` (bắt đầu lượt), `text` (đoạn văn bản của assistant, cắt 500 ký tự), `tool` (tên công cụ + tóm tắt input: đường dẫn hoặc 120 ký tự đầu của lệnh), `tool_result` (chỉ khi lỗi), `approval`, `result`, `error`. Che mọi chuỗi giống token 64 ký tự hex và mọi đường dẫn chứa `data/`. Không ghi nội dung file.
+- **Hạn mức:** sau mỗi lượt và khi có `rate_limit_event`, gọi `store.setUsage`: `runs_today`/`max_runs_per_day` (đã có), `running`, `queued`, `tokens_today` cộng từ `usage` của dòng `result` (`input_tokens`, `output_tokens`, `cache_read_input_tokens`), `by_agent`, `rate_limit` mới nhất (`resetsAt` giây Unix → ISO).
+- **Thời điểm:** đặt `started_at` khi chạy lần đầu, `finished_at` khi vào `done`/`failed`/`cancelled`.
+- **Bộ nhớ agent:** prompt mỗi lượt có thêm phần "Ghi nhớ của bạn" từ `store.getMemory(agent_id)` (nếu có, tối đa 8 KB). Khi việc `done`, gọi `store.appendMemory(agent_id, "<ngày> <task_id>: <tiêu đề> → <tóm tắt kết quả 1 dòng>")`.
+
+### 6.6. Office v2
+- Máy dựng 3D chuyển từ Hermes Virtual Office (`scripts/port-engine.mjs`) vào `office/js/engine/`, addon three.js vào `office/vendor/addons/`. Không React, không bước build, không CDN, không importmap nội tuyến (CSP chặn).
+- Bố cục: 10 phòng ban theo `department` id của `listDepartments()`, phòng Chủ tịch, phòng CEO, phòng họp (CEO và trưởng phòng đi vào họp khi goal ở `planning`), sảnh, pantry, khu nghỉ. Mỗi agent `enabled` của roster có một bàn trong phòng của mình.
+- Bảng điều khiển: Giao việc, Kanban (cột theo `status` của Task), Nhật ký realtime (sự kiện `log`), Nhân sự (roster + thêm/sửa/cho nghỉ), KPI, Bộ nhớ agent (xem/sửa), Hạn mức Claude (sự kiện `usage`), Phê duyệt (đã có).

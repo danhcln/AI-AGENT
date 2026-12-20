@@ -13,6 +13,7 @@
     "task_ids": { "type": "array", "items": { "type": "string" } },
     "summary": { "type": ["string", "null"], "maxLength": 4000 },
     "error": { "type": ["string", "null"], "maxLength": 2000 },
+    "source": { "enum": ["plan", "direct"], "description": "direct: mục tiêu bọc một việc Chủ tịch giao trực tiếp, không qua CEO (P4)" },
     "created_at": { "type": "string", "format": "date-time" },
     "updated_at": { "type": "string", "format": "date-time" }
   }

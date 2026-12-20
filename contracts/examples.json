@@ -88,5 +88,7 @@
       { "agent_id": "ceo", "department": "executive", "display_name": "CEO", "title": "Giám đốc điều hành", "color": "#3366cc", "desk": 0 },
       { "agent_id": "sales", "department": "sales", "display_name": "Kinh doanh", "color": "#2e9e5b", "desk": 1 }
     ]
-  }
+  },
+  "log-entry": { "v": 1, "ts": "2026-12-20T10:00:00+07:00", "agent_id": "engineering", "task_id": "T-20261220-001", "session_id": "7f0c2a9e-1111-4a2b-9c3d-000000000001", "kind": "tool", "text": "Write landing/index.html" },
+  "usage": { "ts": "2026-12-20T10:00:00+07:00", "day": "2026-12-20", "runs_today": 7, "max_runs_per_day": 40, "running": 1, "queued": 2, "tokens_today": { "input": 12000, "output": 3400, "cache_read": 56000 }, "by_agent": { "ceo": 2, "engineering": 3, "qa": 2 }, "rate_limit": { "status": "allowed", "type": "five_hour", "resets_at": "2026-12-20T14:00:00+07:00" } }
 }

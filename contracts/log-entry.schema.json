@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "log-entry.schema.json",
+  "title": "LogEntry",
+  "description": "Một dòng nhật ký realtime của một lượt chạy agent (P4). Orchestrator tạo từ stream-json, backend lưu và phát sự kiện log.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "ts",
+    "agent_id",
+    "task_id",
+    "kind",
+    "text"
+  ],
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "ts": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "agent_id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$"
+    },
+    "task_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "session_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "kind": {
+      "enum": [
+        "start",
+        "text",
+        "tool",
+        "tool_result",
+        "approval",
+        "result",
+        "error",
+        "system"
+      ]
+    },
+    "text": {
+      "type": "string",
+      "maxLength": 500,
+      "description": "Đã cắt ngắn và che token, đường dẫn data/"
+    }
+  }
+}

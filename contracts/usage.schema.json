@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "usage.schema.json",
+  "title": "Usage",
+  "description": "Theo dõi hạn mức Claude (P4). Orchestrator cập nhật sau mỗi lượt chạy và khi có rate_limit_event.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "ts",
+    "day",
+    "runs_today",
+    "max_runs_per_day",
+    "running",
+    "queued",
+    "tokens_today",
+    "rate_limit"
+  ],
+  "properties": {
+    "ts": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "day": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "runs_today": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "max_runs_per_day": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "running": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "queued": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "tokens_today": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "input",
+        "output",
+        "cache_read"
+      ],
+      "properties": {
+        "input": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "output": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cache_read": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "by_agent": {
+      "type": "object",
+      "description": "agent_id -> số lượt chạy hôm nay"
+    },
+    "rate_limit": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "type",
+        "resets_at"
+      ],
+      "properties": {
+        "status": {
+          "type": "string"
+        },
+        "type": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resets_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}

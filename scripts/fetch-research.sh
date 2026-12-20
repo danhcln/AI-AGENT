@@ -1,6 +1,6 @@
 #!/bin/sh
 # Tải lại repo nguồn tham khảo vào research/<tên> đúng commit đã nghiên cứu (docs/01).
-# Dùng: sh scripts/fetch-research.sh [ai-ceo-framework|agency-agents|paperclip|my-virtual-office|all]
+# Dùng: sh scripts/fetch-research.sh [ai-ceo-framework|agency-agents|paperclip|my-virtual-office|agent-office|hermes-virtual-office|all]
 # Mặc định: ai-ceo-framework và agency-agents (hai repo thật sự được tái sử dụng).
 set -eu
 cd "$(dirname "$0")/.."
@@ -28,3 +28,5 @@ run ai-ceo-framework  https://github.com/JOINCLASS/ai-ceo-framework.git   f8c32d
 run agency-agents     https://github.com/msitarzewski/agency-agents.git   dca2ec4dfad654e7e0b355786aa79566ecdeb7d1
 run paperclip         https://github.com/paperclipai/paperclip.git        d5be71cd47ba12480da84d60c89a0e211f85868f
 run my-virtual-office https://github.com/eliautobot/my-virtual-office.git 247e6b8d2efcb058c01211f453fb5285f8cdce66
+run agent-office          https://github.com/Munizada/agent-office.git            228080bc0a8786b19e3eceebf416e2ceb02b3a16
+run hermes-virtual-office https://github.com/JuniorXcoder/hermes-virtual-office.git 1d23350d7df734b551bea52167d02aeaf23158e2
