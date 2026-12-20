@@ -16,7 +16,7 @@ test('settings.json: đủ 9 sự kiện, hook http có token, guard cho PreTool
     assert.deepEqual(h.allowedEnvVars, ['COMPANY_TOKEN']);
   }
   assert.ok(s.hooks.PreToolUse.some((g) => g.hooks.some((h) => h.type === 'command' && h.command.includes('/integration/guard.mjs'))));
-  assert.deepEqual(s.permissions.deny, ['Write(data/**)', 'Edit(data/**)']);
+  assert.equal(s.permissions, undefined, 'deny tương đối không có hiệu lực khi nạp bằng --settings; orchestrator truyền --disallowedTools tuyệt đối');
   const cmd = s.hooks.PreToolUse.flatMap((g) => g.hooks).find((h) => h.type === 'command').command;
   assert.equal(cmd, '[ -z "$COMPANY_TOKEN" ] && exit 0; node "$COMPANY_ROOT/integration/guard.mjs" || exit 2');
   assert.ok(!JSON.stringify(s).includes('dangerously'));

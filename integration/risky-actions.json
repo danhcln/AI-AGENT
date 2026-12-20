@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "ghi_chu": "Hành động cần Chủ tịch duyệt. shell_patterns là biểu thức chính quy áp lên toàn bộ lệnh Bash/PowerShell. Sửa ở đây, không cần sửa guard.mjs.",
+  "ghi_chu": "Hành động cần Chủ tịch duyệt. shell_patterns là biểu thức chính quy áp lên lệnh Bash/PowerShell. Với agent công ty (COMPANY_TASK_ID): lệnh chỉ chạy tự do nếu MỌI đoạn khớp scoped_allow; khớp scoped_block thì chặn luôn; còn lại hỏi Chủ tịch. Sửa ở đây, không cần sửa guard.mjs.",
   "shell_tools": [
     "Bash",
     "PowerShell"
@@ -99,5 +99,71 @@
     "company",
     "integration"
   ],
-  "write_verbs_pattern": "(?:>|\\btee\\b|\\brm\\b|\\bdel\\b|\\berase\\b|\\bmv\\b|\\bmove\\b|\\bcp\\b|\\bcopy\\b|\\bren(?:ame)?\\b|\\bmkdir\\b|\\bmd\\b|\\btouch\\b|\\bsed\\s+-i|Set-Content|Add-Content|Out-File|New-Item|Remove-Item|Move-Item|Copy-Item|Rename-Item|Clear-Content)"
+  "write_verbs_pattern": "(?:>|\\btee\\b|\\brm\\b|\\bdel\\b|\\berase\\b|\\bmv\\b|\\bmove\\b|\\bcp\\b|\\bcopy\\b|\\bren(?:ame)?\\b|\\bmkdir\\b|\\bmd\\b|\\btouch\\b|\\bsed\\s+-i|Set-Content|Add-Content|Out-File|New-Item|Remove-Item|Move-Item|Copy-Item|Rename-Item|Clear-Content)",
+  "scoped_allow": [
+    "^node\\s+--test\\b",
+    "^node\\s+[^\\s-][^\\s]*\\.(?:mjs|js|cjs)(?:\\s|$)",
+    "^npm\\s+(?:test|ci)\\b",
+    "^npm\\s+run\\s+[\\w:.-]+",
+    "^git\\s+(?:status|diff|add|commit|log|init)\\b",
+    "^(?:ls|dir|cat|type|head|tail|mkdir|echo)(?:\\s|$)",
+    "^python3?\\s+[^\\s-][^\\s]*\\.py(?:\\s|$)"
+  ],
+  "scoped_block": [
+    {
+      "id": "doi-thu-muc",
+      "pattern": "^(?:cd|pushd|chdir|set-location|sl|push-location)(?:\\s|$)",
+      "flags": "i",
+      "reason": "Không được đổi thư mục làm việc"
+    },
+    {
+      "id": "node-inline",
+      "pattern": "^(?:node|nodejs)(?:\\.exe)?\\b[^|;&]*\\s(?:-e|--eval|-p|--print|-pe)(?:\\s|=|$)",
+      "flags": "i",
+      "reason": "Không được chạy mã nội tuyến (node -e)"
+    },
+    {
+      "id": "python-inline",
+      "pattern": "^py(?:thon3?)?(?:\\.exe)?\\b[^|;&]*\\s-c(?:\\s|$)",
+      "flags": "i",
+      "reason": "Không được chạy mã nội tuyến (python -c)"
+    },
+    {
+      "id": "powershell-inline",
+      "pattern": "^(?:powershell|pwsh)(?:\\.exe)?\\b[^|;&]*\\s-(?:c|command|encodedcommand|ec)(?:\\s|$)",
+      "flags": "i",
+      "reason": "Không được chạy PowerShell nội tuyến"
+    },
+    {
+      "id": "shell-inline",
+      "pattern": "^(?:bash|sh|zsh)(?:\\.exe)?\\b[^|;&]*\\s-c(?:\\s|$)",
+      "flags": "i",
+      "reason": "Không được chạy shell nội tuyến (bash -c)"
+    },
+    {
+      "id": "cmd-inline",
+      "pattern": "^cmd(?:\\.exe)?\\s+/c(?:\\s|$)",
+      "flags": "i",
+      "reason": "Không được chạy cmd /c"
+    },
+    {
+      "id": "lien-ket",
+      "pattern": "^(?:ln|mklink)(?:\\s|$)|\\bnew-item\\b[^|;&]*-itemtype\\s+(?:symboliclink|junction|hardlink)",
+      "flags": "i",
+      "reason": "Không được tạo liên kết (symlink/junction)"
+    }
+  ],
+  "scoped_block_any": "`|\\$\\(|<\\(|>\\(",
+  "scoped_denied_tools": [
+    "Agent",
+    "Task"
+  ],
+  "read_tools": [
+    "Read",
+    "Grep",
+    "Glob"
+  ],
+  "read_forbidden_dirs": [
+    "data"
+  ]
 }

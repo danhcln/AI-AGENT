@@ -69,3 +69,16 @@ test('sự kiện lạ hoặc payload hỏng → mảng rỗng, không ném lỗ
   assert.deepEqual(mapHook(null, {}), []);
   assert.deepEqual(mapHook('x', {}), []);
 });
+
+test('task đang waiting_approval: PreToolUse/PostToolUse/Stop không ghi đè trạng thái', () => {
+  const getTask = (id) => ({ id, status: id === 'T-1' ? 'waiting_approval' : 'running' });
+  const run2 = (p, ctx) => mapHook(p, { lookupSession, ...ctx });
+  for (const ev of ['PreToolUse', 'PostToolUse', 'Stop']) {
+    assert.deepEqual(run2({ hook_event_name: ev, session_id: 's1', tool_name: 'Bash' }, { getTask }), [], ev);
+  }
+  // không có getTask, task khác, hoặc sự kiện khác thì vẫn phát
+  assert.equal(run2({ hook_event_name: 'Stop', session_id: 's1' }, {}).length, 1);
+  assert.equal(run2({ hook_event_name: 'Stop', session_id: 's1' }, { getTask: () => ({ status: 'running' }) }).length, 1);
+  assert.equal(run2({ hook_event_name: 'PermissionRequest', session_id: 's1', tool_name: 'Bash' }, { getTask }).length, 1);
+  assert.equal(run2({ hook_event_name: 'Stop', session_id: 's1' }, { getTask: () => { throw new Error('x'); } }).length, 1);
+});

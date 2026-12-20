@@ -49,9 +49,16 @@ function resolveAgent(payload, lookupSession) {
   return { agent_id: 'ceo', department: 'executive', task_id: null };
 }
 
-export function mapHook(payload, { lookupSession, now } = {}) {
+// Task của session đang chờ duyệt thì PreToolUse/PostToolUse/Stop muộn không được ghi đè `waiting_approval` (L1 mục 4).
+function waitingApproval(me, getTask) {
+  if (typeof getTask !== 'function' || !me.task_id) return false;
+  try { return getTask(me.task_id)?.status === 'waiting_approval'; } catch { return false; }
+}
+
+export function mapHook(payload, { lookupSession, getTask, now } = {}) {
   if (!payload || typeof payload !== 'object') return [];
   const me = resolveAgent(payload, lookupSession);
+  if (['PreToolUse', 'PostToolUse', 'Stop'].includes(payload.hook_event_name) && waitingApproval(me, getTask)) return [];
   const ts = (now ? now() : new Date()).toISOString();
   const input = payload.tool_input && typeof payload.tool_input === 'object' ? payload.tool_input : {};
   const isDelegation = payload.tool_name === 'Agent' || payload.tool_name === 'Task';

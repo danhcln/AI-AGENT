@@ -12,10 +12,5 @@
     "SubagentStop": [{ "hooks": [{ "type": "http", "url": "http://127.0.0.1:4317/hook", "timeout": 2, "headers": { "Authorization": "Bearer $COMPANY_TOKEN" }, "allowedEnvVars": ["COMPANY_TOKEN"] }] }],
     "Stop": [{ "hooks": [{ "type": "http", "url": "http://127.0.0.1:4317/hook", "timeout": 2, "headers": { "Authorization": "Bearer $COMPANY_TOKEN" }, "allowedEnvVars": ["COMPANY_TOKEN"] }] }],
     "StopFailure": [{ "hooks": [{ "type": "http", "url": "http://127.0.0.1:4317/hook", "timeout": 2, "headers": { "Authorization": "Bearer $COMPANY_TOKEN" }, "allowedEnvVars": ["COMPANY_TOKEN"] }] }]
-  },
-  "permissions": {
-    "deny": [
-      "Write(data/**)", "Edit(data/**)"
-    ]
   }
 }
