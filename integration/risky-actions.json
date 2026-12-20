@@ -107,10 +107,16 @@
     "^npm\\s+(?:test|ci)\\b",
     "^npm\\s+(?:--version|-v)\\s*$",
     "^npm\\s+run\\s+[\\w:.-]+",
-    "^git(?:\\s+-C\\s+(?:\"[^\"]*\"|\\'[^\\']*\\'|[^\\s\"\\']+))?\\s+(?:status|diff|add|commit|log|init|rev-parse)\\b",
+    "^git(?:\\s+-C\\s+(?:\"[^\"]*\"|\\'[^\\']*\\'|[^\\s\"\\']+))?\\s+(?:status|diff|add|commit|log|init|rev-parse|ls-files|check-ignore|show|blame|describe|shortlog|rev-list|show-ref)\\b",
     "^git(?:\\s+-C\\s+(?:\"[^\"]*\"|\\'[^\\']*\\'|[^\\s\"\\']+))?\\s+remote\\s+-v\\s*$",
-    "^git(?:\\s+-C\\s+(?:\"[^\"]*\"|\\'[^\\']*\\'|[^\\s\"\\']+))?\\s+branch\\s+--show-current\\s*$",
-    "^(?:ls|dir|cat|type|head|tail|mkdir|echo)(?:\\s|$)",
+    "^git(?:\\s+-C\\s+(?:\"[^\"]*\"|\\'[^\\']*\\'|[^\\s\"\\']+))?\\s+branch(?:\\s+(?:--show-current|-a|-v|-vv|-r|--list))*\\s*$",
+    "^git(?:\\s+-C\\s+(?:\"[^\"]*\"|\\'[^\\']*\\'|[^\\s\"\\']+))?\\s+(?:checkout\\s+-b|switch\\s+-c)\\s+\\w[\\w./-]*(?:\\s+\\w[\\w./-]*)?\\s*$",
+    "^git(?:\\s+-C\\s+(?:\"[^\"]*\"|\\'[^\\']*\\'|[^\\s\"\\']+))?\\s+ls-remote(?:\\s+--(?:heads|tags|refs))*\\s+\\w[\\w.-]*(?:\\s+[\\w./*-]+)?\\s*$",
+    "^git(?:\\s+-c\\s+user\\.(?:name|email)=(?:\\\"[^\\\"]*\\\"|[^\\s\\\"']+))+\\s+commit\\b",
+    {
+      "pattern": "^(?:ls|dir|cat|type|head|tail|mkdir|echo|pwd|wc)(?:\\s|$)",
+      "flags": "i"
+    },
     "^python3?\\s+[^\\s-][^\\s]*\\.py(?:\\s|$)"
   ],
   "scoped_block": [
@@ -169,5 +175,10 @@
   ],
   "read_forbidden_dirs": [
     "data"
+  ],
+  "scoped_allow_ghi_chu": "Chuỗi = biểu thức phân biệt hoa thường (BẮT BUỘC cho mọi mẫu có cờ như -C/-c: `-c` cho phép chạy chương trình tùy ý). Đối tượng {pattern, flags} chỉ dùng cho lệnh đơn giản không có cờ phân biệt hoa thường.",
+  "scoped_protected_dirs": [
+    ".git",
+    ".claude"
   ]
 }

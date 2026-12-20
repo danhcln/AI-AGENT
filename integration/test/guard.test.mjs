@@ -279,3 +279,42 @@ test('L2: cd sang nơi khác, git -C ra ngoài, $VAR vẫn bị chặn (F-01 gi�
   assert.equal(scBash('git remote add x y'), 'ask');
   assert.equal(scBash('git branch -D x'), 'ask');
 });
+
+// ---- L3: scoped_allow phân biệt hoa thường, mở rộng lệnh git/pwd/wc, thư mục .git/.claude ----
+test('L3: git -c không lọt qua mẫu -C (phân biệt hoa thường)', () => {
+  for (const c of ['git -c diff.external=calc diff', 'git -c core.sshCommand=calc commit -m x', 'git -c core.fsmonitor=calc status',
+    'git -c user.name=a -c core.hooksPath=x commit -m y', 'git -c user.name=a diff', 'git -c alias.x=!calc x', 'git -c user.name=a status',
+    'git -C . -c diff.external=calc diff', 'GIT -C x status', 'git STATUS']) {
+    assert.equal(scBash(c), 'ask', c);
+  }
+  assert.equal(scBash('git -C . status'), 'pass');
+  assert.equal(scBash('GIT -C x status'), 'ask');
+});
+
+test('L3: lệnh vô hại được cho qua (pwd, wc, git đọc, checkout -b, commit có -c user.*)', () => {
+  for (const c of ['pwd', 'PWD', 'wc -l a.md', 'git ls-files', 'git show HEAD', 'git blame a.md', 'git check-ignore -v x', 'git describe --tags',
+    'git branch', 'git branch -a', 'git branch -vv', 'git branch --list', 'git ls-remote origin', 'git ls-remote --heads origin main',
+    'git checkout -b ban-moi', 'git switch -c feature/x', 'git checkout -b x origin/main', `git -C "${WS}" checkout -b y`,
+    'git -c user.name=An -c user.email=an@x.vn commit -m "xong"', 'git -c user.name="An B" -c user.email=a@b.c commit -am x',
+    'LS', 'Dir', 'Echo hi']) {
+    assert.equal(scBash(c), 'pass', c);
+  }
+  for (const c of ['git ls-remote https://evil.example/x.git', 'git ls-remote git@evil:x', 'git checkout main', 'git checkout -b', 'git checkout -b --detach',
+    'git switch main', 'git branch -D x', 'git branch newname', 'git grep -O x', 'git config user.name x', 'git ls-remote']) {
+    assert.notEqual(scBash(c), 'pass', c);
+  }
+});
+
+test('L3: agent công ty không ghi vào .git/ hay .claude/ trong workspace (hook/cấu hình chạy chương trình)', () => {
+  for (const p of ['.git/hooks/pre-commit', '.git/config', '.claude/settings.json', `${WS}/.claude/agents/x.md`, 'sub/.git/config']) {
+    assert.equal(sc('Write', { file_path: p }), 'block', p);
+    assert.equal(sc('Edit', { file_path: p }), 'block', p);
+  }
+  assert.equal(sc('Write', { file_path: '.gitignore' }), 'pass');
+  assert.equal(sc('Write', { file_path: 'docs/.gitkeep' }), 'pass');
+  for (const c of ['echo x > .git/hooks/pre-commit', 'cat .git/config', 'mkdir .claude', 'echo {} > .claude/settings.json', 'git add .git/x']) {
+    assert.equal(scBash(c), 'block', c);
+  }
+  assert.equal(scBash('cat .gitignore'), 'pass');
+  assert.equal(scBash('git add . && git commit -m x'), 'pass');
+});
