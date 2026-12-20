@@ -229,6 +229,10 @@ test('F-10, F-11: JSON không phải object trả 400; tệp tĩnh có CSP và R
   });
   assert.equal(r['referrer-policy'], 'no-referrer');
   assert.match(r['content-security-policy'], /default-src 'self'.*frame-ancestors 'none'/);
+  // Trang office dùng <style> và style="" nội tuyến: CSP phải cho phép kiểu nội tuyến nhưng không cho script nội tuyến.
+  assert.match(r['content-security-policy'], /style-src 'self' 'unsafe-inline'/);
+  assert.ok(!/script-src[^;]*'unsafe-inline'/.test(r['content-security-policy']));
+  assert.ok(!/default-src[^;]*'unsafe-inline'/.test(r['content-security-policy']));
   await b.stop();
 });
 

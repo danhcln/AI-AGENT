@@ -18,7 +18,7 @@ const MIME = {
 const MAX_BODY = 1024 * 1024;
 const MAX_SSE_CLIENTS = 16;
 const MAX_SSE_BACKLOG = 1024 * 1024; // byte chưa gửi được: quá ngưỡng thì đóng kết nối chậm
-const CSP = "default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; object-src 'none'; frame-ancestors 'none'";
+const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; object-src 'none'; frame-ancestors 'none'";
 
 class HttpError extends Error {
   constructor(status, message) {
