@@ -40,11 +40,24 @@
   #notice:empty { display:none; }
   .note { font-size:13px; padding:8px 12px; border-radius:10px; background:#cffafe; border:1px solid #06b6d4; color:#0e3a47; box-shadow:0 4px 12px rgba(15,23,42,.12); }
   .note.budget { background:#fef3c7; border-color:#f59e0b; color:#5b3a00; font-weight:600; }
+  #labels { position:fixed; inset:0; pointer-events:none; z-index:1; overflow:hidden; }
+  .vp-label { font-size:11px; font-weight:700; color:#fff; background:rgba(15,23,42,.78); padding:2px 7px 2px 6px; border-radius:999px; white-space:nowrap;
+    border-left:4px solid var(--st,#94a3b8); transform:translateY(-4px); }
+  .vp-label.sel { outline:2px solid #facc15; }
+  .vp-bubble, .vp-icon { font-size:12px; font-weight:700; padding:3px 8px; border-radius:10px; white-space:nowrap; background:#fff; color:#1f2733; box-shadow:0 2px 8px rgba(15,23,42,.25); }
+  .vp-room { font-size:10px; font-weight:800; letter-spacing:.04em; color:#334155; background:rgba(255,255,255,.72); padding:1px 6px; border-radius:6px; white-space:nowrap; }
+  .vp-icon, .vp-bubble { margin-top:-28px; }
+  .vp-icon[data-kind="approval"] { background:#fef3c7; color:#92400e; }
+  .vp-icon[data-kind="qa"] { background:#ede9fe; color:#5b21b6; }
+  .vp-icon[data-kind="rate"] { background:#cffafe; color:#155e75; }
+  .vp-icon[data-kind="error"] { background:#fee2e2; color:#991b1b; }
+  .vp-icon[data-kind="blocked"] { background:#ffedd5; color:#9a3412; }
   #msg { position:fixed; z-index:4; left:14px; top:44px; font-size:12px; color:#b91c1c; }
 </style>
 </head>
 <body>
 <canvas id="scene"></canvas>
+<div id="labels" aria-hidden="true"></div>
 <div class="top">
   <h1 id="title">Văn phòng AI</h1><span id="conn" class="badge">…</span>
   <span class="sum" id="sum"></span>

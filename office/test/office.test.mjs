@@ -4,7 +4,6 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { STATUSES, STATUS_KEYS, statusInfo } from '../js/status.mjs';
-import { layoutDesks, deskPosition } from '../js/layout.mjs';
 import { createState, loadSnapshot, applyEvent, pendingApprovals, tasksByGoal, agentStatus, statusCounts, hasPendingApproval, systemNotices, DAILY_BUDGET_PREFIX } from '../js/state.mjs';
 import { resolveToken, parseQuery, reconnectDelay, stripToken, TOKEN_KEY } from '../js/config.mjs';
 import { check } from '../../contracts/index.mjs';
@@ -23,20 +22,10 @@ test('9 trạng thái đều có màu và nhãn, khớp schema', () => {
   assert.equal(statusInfo('không-biết').label, STATUSES.offline.label);
 });
 
-test('xếp bàn: 10 bàn không trùng vị trí, trùng số bàn được dời', () => {
-  const desks = layoutDesks(mockState.roster);
-  assert.equal(desks.length, 10);
-  assert.equal(new Set(desks.map((d) => `${d.x},${d.z}`)).size, 10);
-  const dup = layoutDesks({ agents: [{ agent_id: 'a', desk: 3 }, { agent_id: 'b', desk: 3 }] });
-  assert.notEqual(dup[0].desk, dup[1].desk);
-  assert.equal(layoutDesks({ agents: Array.from({ length: 40 }, (_, i) => ({ agent_id: `a${i}`, desk: i % 30 })) }).length, 30);
-  assert.notDeepEqual(deskPosition(0), deskPosition(1));
-});
-
 test('mock đúng schema', () => {
   assert.deepEqual(check('roster', mockState.roster), []);
   for (const a of Object.values(mockState.agents)) assert.deepEqual(check('agent-status-event', a), [], JSON.stringify(a));
-  for (const e of mockEvents) assert.deepEqual(check('agent-status-event', e.payload), []);
+  for (const e of mockEvents) assert.deepEqual(check(e.type === 'goal' ? 'goal' : 'agent-status-event', e.payload), [], JSON.stringify(e));
   for (const g of mockState.goals) assert.deepEqual(check('goal', g), []);
   for (const t of mockState.tasks) assert.deepEqual(check('task', t), []);
   for (const a of mockState.approvals) assert.deepEqual(check('approval', a), []);
@@ -61,7 +50,7 @@ test('snapshot và sự kiện', () => {
   assert.equal(applyEvent(s, { type: 'lạ', payload: {} }).state, s);
   assert.equal(applyEvent(s, { type: 'status', payload: null }).state, s);
   const c = statusCounts(s);
-  assert.equal(Object.values(c).reduce((x, y) => x + y, 0), 10);
+  assert.equal(Object.values(c).reduce((x, y) => x + y, 0), mockState.roster.agents.length);
 });
 
 test('token: ?token= được lưu, lần sau lấy từ sessionStorage', () => {

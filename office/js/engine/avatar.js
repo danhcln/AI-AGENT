@@ -1,5 +1,6 @@
 // Chuyển từ Hermes Virtual Office (MIT) src/lib/office/avatar.ts @ 1d23350d7df734b551bea52167d02aeaf23158e2
 // bằng scripts/port-engine.mjs (bỏ kiểu TypeScript, đổi import). Xem THIRD_PARTY_NOTICES.md.
+// P4 (3D Dev): đã chỉnh cho AI Solutions; các chỗ đổi có chú thích "P4".
 import * as THREE from '../../vendor/three.module.js';
 import { BALL_R, ROLE_COLORS } from './layout.js';
 export const HIP_STAND = 0.98;
@@ -275,9 +276,10 @@ function buildBowlingBall() {
     g.visible = false;
     return g;
 }
-export function buildAvatar(role, skin = 0xe9c19a) {
+export function buildAvatar(role, skin = 0xe9c19a, color = null) {
     const group = new THREE.Group();
-    const accent = ROLE_COLORS[role] ?? 0x6f8fa8;
+    // P4: màu áo theo màu agent trong roster nếu có.
+    const accent = color != null ? new THREE.Color(color).getHex() : ROLE_COLORS[role] ?? 0x6f8fa8;
     const trouser = 0x46505a;
     const hips = new THREE.Group();
     hips.position.y = HIP_STAND;

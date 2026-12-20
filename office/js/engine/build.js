@@ -1,9 +1,10 @@
 // Chuyển từ Hermes Virtual Office (MIT) src/lib/office/build.ts @ 1d23350d7df734b551bea52167d02aeaf23158e2
 // bằng scripts/port-engine.mjs (bỏ kiểu TypeScript, đổi import). Xem THIRD_PARTY_NOTICES.md.
+// P4 (3D Dev): đã chỉnh cho AI Solutions; các chỗ đổi có chú thích "P4".
 import * as THREE from '../../vendor/three.module.js';
 import { rbox } from './bevel.js';
 import { carpetGrey, glassReal, goldAccent, marbleLight, plasterClean, stoneDark, woodPanelDark, woodWarm } from './materials.js';
-import { BARS, BBQ, DINING_SETS, diningChairs, diningChairFacing, BOARD_COLUMNS, CEILING_Y, CEO_SUITE, CONFERENCE, DESKS, DESK_CHAIR, DOOR, FLOOR, FOOTPRINTS, GARDEN_BEDS, GYM, PLANTING, SUNBEDS, HALF_D, HALF_W, KANBAN_BOARD, LEVEL_H, LOUNGE, LOUNGE_TABLE, LOUNGE_TV, ROOM_PROPS, TERRACE_PROPS, DARTBOARD, DART_THROW, RACING_RIGS, RACING_SEAT_H, BOWLING, PIN_R, PIN_H, BALL_R, PIN_OFFSETS, courtyardWallSegments, MEETING_ROOMS, MEETING_ROOM_IDS, MEETING_TABLES, PANTRY, PANTRY_COUNTER, PANTRY_COFFEE_Z, PANTRY_SINK_Z, PANTRY_STOOLS, PANTRY_STOOL_GAP, FRIDGE, WATER_COOLER, POOL, WATER_Y, POOL_BENCHES, POOL_LOUNGERS, RECEPTION, ROOMS, ROOM_PLAQUES, PLAQUE_T, PLAQUE_W, PLAQUE_H, STAIRS, STAIR_FLIGHT_TOP, STAIR_RAIL_EXTENSION, WALL_H, WALL_T, paletteFor, roomById } from './layout.js';
+import { BARS, BBQ, DINING_SETS, diningChairs, diningChairFacing, BOARD_COLUMNS, CEILING_Y, CEO_SUITE, CONFERENCE, DESKS, DESK_CHAIR, DOOR, FLOOR, FOOTPRINTS, GARDEN_BEDS, GYM, PLANTING, SUNBEDS, HALF_D, HALF_W, KANBAN_BOARD, LEVEL_H, LOUNGE, LOUNGE_TABLE, LOUNGE_TV, ROOM_PROPS, TERRACE_PROPS, DARTBOARD, DART_THROW, RACING_RIGS, RACING_SEAT_H, BOWLING, PIN_R, PIN_H, BALL_R, PIN_OFFSETS, courtyardWallSegments, MEETING_ROOMS, MEETING_ROOM_IDS, MEETING_TABLES, PANTRY, PANTRY_COUNTER, PANTRY_COFFEE_Z, PANTRY_SINK_Z, PANTRY_STOOLS, PANTRY_STOOL_GAP, FRIDGE, WATER_COOLER, POOL, WATER_Y, POOL_BENCHES, POOL_LOUNGERS, RECEPTION, ROOMS, ROOM_PLAQUES, PLAQUE_T, PLAQUE_W, PLAQUE_H, STAIRS, STAIR_FLIGHT_TOP, STAIR_RAIL_EXTENSION, WALL_H, WALL_T, paletteFor, roomById, WEST_SPLITS, DEPARTMENT_ROOMS } from './layout.js';
 import { HEALTH_COLOR } from './health.js';
 const stdMat = (color, o = {})=>new THREE.MeshStandardMaterial({
         color,
@@ -301,7 +302,7 @@ function whiteboardTexture() {
     tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
 }
-export function buildOffice(scene, hour) {
+export function buildOffice(scene, hour, opts = {}) {
     const group = new THREE.Group();
     scene.add(group);
     const bbqSmoke = [];
@@ -994,8 +995,7 @@ export function buildOffice(scene, hour) {
     for (const s of courtyardWallSegments())shell(s.x1, s.z1, s.x2, s.z2);
     shell(-14, 16, -4, 16);
     shell(4, 16, 14, 16);
-    shell(-HALF_W, -6.9, -14, -6.9);
-    shell(-HALF_W, 6.9, -14, 6.9);
+    for (const z of WEST_SPLITS.slice(1, -1))shell(-HALF_W, z, -14, z);
     shell(14, 2, HALF_W, 2);
     {
         const n = BARS.north;
@@ -1067,7 +1067,7 @@ export function buildOffice(scene, hour) {
     shell1(-HALF_W, -HALF_D, -HALF_W, -9);
     shell1(HALF_W, -HALF_D, HALF_W, -9);
     {
-        const r = roomById('rinjani');
+        const r = roomById('meeting');
         const m = new THREE.Mesh(new THREE.BoxGeometry(r.x2 - r.x1, WALL_H, WALL_T), plasterMat);
         m.position.set((r.x1 + r.x2) / 2, LEVEL_H + WALL_H / 2, r.z1 + WALL_T / 2);
         m.receiveShadow = true;
@@ -1794,7 +1794,7 @@ export function buildOffice(scene, hour) {
     }
     for (const rp of ROOM_PROPS){
         const rg = new THREE.Group();
-        rg.position.set(rp.x, 0, rp.z);
+        rg.position.set(rp.x, (rp.level ?? 0) * LEVEL_H, rp.z);
         if (rp.facing !== undefined) rg.rotation.y = rp.facing + Math.PI;
         switch(rp.kind){
             case 'rack':
@@ -2243,9 +2243,9 @@ export function buildOffice(scene, hour) {
         group.add(rg);
     }
     const deskTopMat = woodMat;
-    for (const d of DESKS.filter((x)=>x.level === 0)){
+    for (const d of DESKS){
         const g = new THREE.Group();
-        g.position.set(d.x, 0, d.z);
+        g.position.set(d.x, d.level * LEVEL_H, d.z);
         g.rotation.y = d.facing;
         const top = new THREE.Mesh(rbox(1.7, 0.06, 1.0, 0.03), deskTopMat);
         top.position.y = 0.72;
@@ -2326,14 +2326,10 @@ export function buildOffice(scene, hour) {
         g.add(chair);
         group.add(g);
     }
-    for (const r of [
-        roomById('dev'),
-        roomById('mkt'),
-        roomById('content')
-    ]){
+    for (const r of DEPARTMENT_ROOMS.map((d)=>roomById(d.id))){
         const m = new THREE.Mesh(new THREE.PlaneGeometry(r.x2 - r.x1 - 1.2, r.z2 - r.z1 - 1.2), carpetMat);
         m.rotation.x = -Math.PI / 2;
-        m.position.set((r.x1 + r.x2) / 2, 0.02, (r.z1 + r.z2) / 2);
+        m.position.set((r.x1 + r.x2) / 2, r.level * LEVEL_H + 0.02, (r.z1 + r.z2) / 2);
         m.receiveShadow = true;
         group.add(m);
     }
@@ -2458,13 +2454,6 @@ export function buildOffice(scene, hour) {
         });
         mon.position.set(0, S.desk.h + 0.3, 0.18);
         desk.add(mon);
-        for (const d of DESKS.filter((x)=>x.level === 1)){
-            mon.userData = {
-                kind: 'monitor',
-                deskIndex: d.index
-            };
-            monitors[d.index] = mon;
-        }
         const monStand = box(0.04, 0.12, 0.04, 0x1b1d20);
         monStand.position.set(0, S.desk.h + 0.06, 0.2);
         desk.add(monStand);
@@ -2787,7 +2776,7 @@ export function buildOffice(scene, hour) {
         namePlate.name = 'office-name-plate';
         group.add(namePlate);
         const nameMat = new THREE.MeshStandardMaterial({
-            map: signTexture('HERMES OFFICE'),
+            map: signTexture(String(opts.name ?? 'AI SOLUTIONS').toUpperCase()),
             roughness: 0.55
         });
         const nameFace = new THREE.Mesh(new THREE.PlaneGeometry(6.0, 0.8), nameMat);

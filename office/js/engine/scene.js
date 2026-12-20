@@ -1,5 +1,6 @@
 // Chuyển từ Hermes Virtual Office (MIT) src/lib/office/scene.ts @ 1d23350d7df734b551bea52167d02aeaf23158e2
 // bằng scripts/port-engine.mjs (bỏ kiểu TypeScript, đổi import). Xem THIRD_PARTY_NOTICES.md.
+// P4 (3D Dev): đã chỉnh cho AI Solutions; các chỗ đổi có chú thích "P4".
 import * as THREE from '../../vendor/three.module.js';
 import { OrbitControls } from '../../vendor/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from '../../vendor/addons/renderers/CSS2DRenderer.js';
@@ -120,7 +121,8 @@ export function createScene(canvas, labelHost, events = {}) {
         canvas,
         antialias: true
     });
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    // P4: tối đa 1.5 để giữ ≥ 30 khung hình/giây trên máy Windows thường.
+    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -141,12 +143,10 @@ export function createScene(canvas, labelHost, events = {}) {
     pmrem.dispose();
     scene.background = skyGradientTexture();
     scene.fog = new THREE.Fog(0xd3e2ef, 80, 220);
-    let hour = Number(new Intl.DateTimeFormat('en-GB', {
-        hour: '2-digit',
-        hour12: false,
-        timeZone: 'Asia/Jakarta'
-    }).format(new Date()));
-    const office = buildOffice(scene, hour);
+    let hour = new Date().getHours();
+    const office = buildOffice(scene, hour, {
+        name: events.officeName
+    });
     office.sun.shadow.radius = 4;
     selectiveShadow(office.group, office.sun);
     selectiveShadow(office.streetGroup, office.sun);
@@ -185,7 +185,7 @@ export function createScene(canvas, labelHost, events = {}) {
         };
     }
     function makeAvatar(row, data) {
-        const av = buildAvatar(data.role);
+        const av = buildAvatar(data.role, undefined, data.color);
         av.group.userData.agentName = row.name;
         av.group.userData.avatarId = row.avatarId;
         av.group.userData.kind = row.kind;
@@ -196,6 +196,12 @@ export function createScene(canvas, labelHost, events = {}) {
         bubble.position.set(0, 2.35, 0);
         av.group.add(bubble);
         bubble.visible = false;
+        const iconEl = document.createElement('div');
+        iconEl.className = 'vp-icon';
+        const icon = new CSS2DObject(iconEl);
+        icon.position.set(0, 2.25, 0);
+        av.group.add(icon);
+        icon.visible = false;
         const labelEl = document.createElement('div');
         labelEl.className = 'vp-label';
         const label = new CSS2DObject(labelEl);
@@ -219,6 +225,7 @@ export function createScene(canvas, labelHost, events = {}) {
             walking: 0,
             meetingTalking: false,
             bubble,
+            icon,
             label,
             bubbleTimer: 0,
             spawnGate: 0,
@@ -247,7 +254,8 @@ export function createScene(canvas, labelHost, events = {}) {
     function removeAvatar(a) {
         for (const c of [
             a.label,
-            a.bubble
+            a.bubble,
+            a.icon
         ]){
             c.removeFromParent();
             const el = c.element;
@@ -344,7 +352,7 @@ export function createScene(canvas, labelHost, events = {}) {
         const mz = desk.z + -0.28 * Math.cos(desk.facing);
         return Math.atan2(mx - chair.x, mz - chair.z);
     }
-    let meetingRoom = 'rinjani';
+    let meetingRoom = 'meeting';
     function meetingSeat(i) {
         const room = MEETING_ROOMS[meetingRoom];
         const s = room.seats[i % room.seats.length];
@@ -542,11 +550,12 @@ export function createScene(canvas, labelHost, events = {}) {
         fpsFrames: 0
     };
     let quality = 2;
+    let lastQualityDrop = 0;
     let skipRender = false;
     const qualityLocked = false;
     function setQuality(q) {
         quality = Math.max(0, Math.min(2, q));
-        renderer.setPixelRatio(q === 2 ? Math.min(devicePixelRatio, 2) : 1);
+        renderer.setPixelRatio(q === 2 ? Math.min(devicePixelRatio || 1, 1.5) : q === 1 ? 1 : 0.75);
         renderer.shadowMap.enabled = q > 0;
         renderer.shadowMap.needsUpdate = true;
         office.sun.shadow.mapSize.set(q === 2 ? 2048 : 1024, q === 2 ? 2048 : 1024);
@@ -595,7 +604,8 @@ export function createScene(canvas, labelHost, events = {}) {
         if (out.length) events.onSaveAvatars(out);
     }
     function frame(now, forcedDt) {
-        raf = requestAnimationFrame(frame);
+        // P4: bước giả lập (stepForTest) không xếp thêm vòng vẽ, tránh hàng trăm vòng rAF chạy song song.
+        if (forcedDt === undefined) raf = requestAnimationFrame(frame);
         const dt = forcedDt !== undefined ? forcedDt : Math.min(0.25, (now - last) / 1000);
         last = now;
         t += dt;
@@ -606,14 +616,14 @@ export function createScene(canvas, labelHost, events = {}) {
             stats.fps = stats.fpsFrames * 1000 / (now - stats.fpsAt);
             stats.fpsAt = now;
             stats.fpsFrames = 0;
-            if (!qualityLocked && stats.fps < 26 && quality > 1) setQuality(1);
+            // P4: dưới 30 khung hình/giây thì hạ chất lượng từng bậc (2 → 1 → 0), mỗi lần cách nhau ít nhất 3 giây.
+            if (!qualityLocked && stats.fps < 30 && quality > 0 && now - lastQualityDrop > 3000 && stats.frames > 120) {
+                lastQualityDrop = now;
+                setQuality(quality - 1);
+            }
         }
         if (now - lastPaletteUpdate >= 60_000) {
-            const nextHour = Number(new Intl.DateTimeFormat('en-GB', {
-                hour: '2-digit',
-                hour12: false,
-                timeZone: 'Asia/Jakarta'
-            }).format(new Date()));
+            const nextHour = new Date().getHours();
             if (nextHour !== hour) setHour(nextHour);
             lastPaletteUpdate = now;
         }
@@ -815,6 +825,15 @@ export function createScene(canvas, labelHost, events = {}) {
             }
         }
     }
+    // P4: biểu tượng trạng thái cố định trên đầu (chờ duyệt, hết hạn mức, lỗi). text rỗng thì ẩn.
+    function setIcon(name, text, kind = '') {
+        const a = byName.get(name);
+        if (!a) return;
+        const el = a.icon.element;
+        el.textContent = text || '';
+        el.dataset.kind = kind;
+        a.icon.visible = !!text;
+    }
     function say(name, text, ms = 8000) {
         const a = byName.get(name);
         if (!a) return;
@@ -894,7 +913,11 @@ export function createScene(canvas, labelHost, events = {}) {
         setMeeting,
         setWork,
         say,
+        setIcon,
         setHour,
+        get quality () {
+            return quality;
+        },
         setQuality,
         setHealth (level) {
             office.setHealth(level);

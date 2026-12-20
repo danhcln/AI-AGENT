@@ -1,5 +1,6 @@
 // Chuyển từ Hermes Virtual Office (MIT) src/lib/office/layout.ts @ 1d23350d7df734b551bea52167d02aeaf23158e2
 // bằng scripts/port-engine.mjs (bỏ kiểu TypeScript, đổi import). Xem THIRD_PARTY_NOTICES.md.
+// P4 (3D Dev): đã chỉnh cho AI Solutions; các chỗ đổi có chú thích "P4".
 export const FLOOR = {
     width: 56,
     depth: 42
@@ -65,17 +66,76 @@ export const BARS = {
 const ROOM_W = HALF_W - WALL_T / 2;
 const WORK_X1 = -ROOM_W;
 const WORK_X2 = -14 - WALL_T / 2;
-export const MEETING_ROOM_IDS = [
-    'merapi',
-    'rinjani',
-    'bromo',
-    'semeru',
-    'cikurai'
+// P4 (AI Solutions): cánh tây = phòng máy chủ (dưới sàn tầng 1, camera không thấy) + 6 phòng ban sâu ~5 m;
+// tầng 1 có phòng Chủ tịch, phòng họp lớn, phòng CEO và 3 phòng ban.
+const WEST_VISIBLE_Z1 = -9;
+const WEST_ROOM_D = (HALF_D - WALL_T / 2 - WEST_VISIBLE_Z1) / 6;
+export const WEST_SPLITS = [
+    -HALF_D + WALL_T / 2,
+    ...Array.from({
+        length: 6
+    }, (_, i)=>WEST_VISIBLE_Z1 + i * WEST_ROOM_D),
+    HALF_D - WALL_T / 2
 ];
+// Phòng ban theo `department` id của roster. `slot`: ô ở cánh tây (tầng trệt) hoặc phòng tầng 1.
+export const DEPARTMENT_ROOMS = [
+    { id: 'engineering', label: 'KỸ THUẬT', level: 0, slot: 1 },
+    { id: 'qa', label: 'QA & BẢO MẬT', level: 0, slot: 2 },
+    { id: 'solutions', label: 'GIẢI PHÁP AI', level: 0, slot: 3 },
+    { id: 'sales', label: 'KINH DOANH', level: 0, slot: 4 },
+    { id: 'marketing', label: 'MARKETING', level: 0, slot: 5 },
+    { id: 'customer-success', label: 'CHĂM SÓC KHÁCH HÀNG', level: 0, slot: 6 },
+    { id: 'executive', label: 'PHÒNG CEO', level: 1, x1: -6.7, x2: 1.7, doorX: -2.5 },
+    { id: 'rnd', label: 'NGHIÊN CỨU & PHÁT TRIỂN', level: 1, x1: 2.0, x2: 10.4, doorX: 6.2 },
+    { id: 'finance', label: 'TÀI CHÍNH', level: 1, x1: 10.7, x2: 19.1, doorX: 14.9 },
+    { id: 'hr', label: 'NHÂN SỰ', level: 1, x1: 19.4, x2: ROOM_W, doorX: 23.5 }
+];
+export const DEPARTMENT_IDS = DEPARTMENT_ROOMS.map((d)=>d.id);
+export const MEETING_ROOM_IDS = [
+    'meeting'
+];
+function departmentRoom(d) {
+    if (d.level === 0) {
+        const z1 = WEST_SPLITS[d.slot];
+        const z2 = WEST_SPLITS[d.slot + 1];
+        return {
+            id: d.id,
+            label: d.label,
+            level: 0,
+            department: true,
+            x1: WORK_X1,
+            x2: WORK_X2,
+            z1,
+            z2,
+            door: {
+                x: -14,
+                z: z2 - 1.05,
+                hw: 0.6,
+                hd: 0.9
+            }
+        };
+    }
+    return {
+        id: d.id,
+        label: d.label,
+        level: 1,
+        department: true,
+        x1: d.x1,
+        x2: d.x2,
+        z1: -HALF_D + WALL_T / 2,
+        z2: -11.5,
+        door: {
+            x: d.doorX,
+            z: -11.5,
+            hw: 1.2,
+            hd: 0.6
+        }
+    };
+}
 export const ROOMS = [
     {
         id: 'lobby',
-        label: 'LOBI',
+        label: 'SẢNH',
         level: 0,
         ...BARS.lobby,
         door: {
@@ -87,65 +147,36 @@ export const ROOMS = [
     },
     {
         id: 'courtyard',
-        label: 'COURTYARD',
+        label: 'SÂN TRONG',
         level: 0,
         ...BARS.courtyard,
         outdoor: true
     },
     {
         id: 'terrace',
-        label: 'TERAS',
+        label: 'HIÊN',
         level: 0,
         ...BARS.north
     },
     {
-        id: 'dev',
-        label: 'DEVELOPER & INFRASTRUCTURE',
+        id: 'server',
+        label: 'PHÒNG MÁY CHỦ',
         level: 0,
         x1: WORK_X1,
         x2: WORK_X2,
-        z1: -HALF_D + WALL_T / 2,
-        z2: -6.9,
+        z1: WEST_SPLITS[0],
+        z2: WEST_SPLITS[1],
         door: {
             x: -14,
-            z: -13.8,
+            z: -11.5,
             hw: 0.6,
             hd: 1.4
         }
     },
-    {
-        id: 'mkt',
-        label: 'MARKETING & SEO',
-        level: 0,
-        x1: WORK_X1,
-        x2: WORK_X2,
-        z1: -6.9,
-        z2: 6.9,
-        door: {
-            x: -14,
-            z: 0,
-            hw: 0.6,
-            hd: 1.4
-        }
-    },
-    {
-        id: 'content',
-        label: 'CONTENT CREATOR',
-        level: 0,
-        x1: WORK_X1,
-        x2: WORK_X2,
-        z1: 6.9,
-        z2: HALF_D - WALL_T / 2,
-        door: {
-            x: -14,
-            z: 13.8,
-            hw: 0.6,
-            hd: 1.4
-        }
-    },
+    ...DEPARTMENT_ROOMS.filter((d)=>d.level === 0).map(departmentRoom),
     {
         id: 'leisure',
-        label: 'RUANG SANTAI',
+        label: 'KHU NGHỈ',
         level: 0,
         x1: 14 + WALL_T / 2,
         x2: ROOM_W,
@@ -160,7 +191,7 @@ export const ROOMS = [
     },
     {
         id: 'pantry',
-        label: 'PANTRY / DAPUR',
+        label: 'PANTRY',
         level: 0,
         x1: 14 + WALL_T / 2,
         x2: ROOM_W,
@@ -175,7 +206,7 @@ export const ROOMS = [
     },
     {
         id: 'corridor1',
-        label: 'KORIDOR EKSEKUTIF',
+        label: 'HÀNH LANG',
         level: 1,
         x1: -ROOM_W,
         x2: ROOM_W,
@@ -183,8 +214,8 @@ export const ROOMS = [
         z2: -9 + WALL_T / 2
     },
     {
-        id: 'ceo',
-        label: 'RUANG CEO',
+        id: 'chairman',
+        label: 'PHÒNG CHỦ TỊCH',
         level: 1,
         x1: -ROOM_W,
         x2: -19.3,
@@ -198,8 +229,8 @@ export const ROOMS = [
         }
     },
     {
-        id: 'rinjani',
-        label: 'RINJANI',
+        id: 'meeting',
+        label: 'PHÒNG HỌP',
         level: 1,
         x1: -19.0,
         x2: -7.0,
@@ -212,66 +243,7 @@ export const ROOMS = [
             hd: 0.6
         }
     },
-    {
-        id: 'merapi',
-        label: 'MERAPI',
-        level: 1,
-        x1: -6.7,
-        x2: 1.7,
-        z1: -HALF_D + WALL_T / 2,
-        z2: -11.5,
-        door: {
-            x: -2.5,
-            z: -11.5,
-            hw: 1.2,
-            hd: 0.6
-        }
-    },
-    {
-        id: 'bromo',
-        label: 'BROMO',
-        level: 1,
-        x1: 2.0,
-        x2: 10.4,
-        z1: -HALF_D + WALL_T / 2,
-        z2: -11.5,
-        door: {
-            x: 6.2,
-            z: -11.5,
-            hw: 1.2,
-            hd: 0.6
-        }
-    },
-    {
-        id: 'semeru',
-        label: 'SEMERU',
-        level: 1,
-        x1: 10.7,
-        x2: 19.1,
-        z1: -HALF_D + WALL_T / 2,
-        z2: -11.5,
-        door: {
-            x: 14.9,
-            z: -11.5,
-            hw: 1.2,
-            hd: 0.6
-        }
-    },
-    {
-        id: 'cikurai',
-        label: 'CIKURAI',
-        level: 1,
-        x1: 19.4,
-        x2: ROOM_W,
-        z1: -HALF_D + WALL_T / 2,
-        z2: -11.5,
-        door: {
-            x: 23.5,
-            z: -11.5,
-            hw: 1.2,
-            hd: 0.6
-        }
-    }
+    ...DEPARTMENT_ROOMS.filter((d)=>d.level === 1).map(departmentRoom)
 ];
 export const roomById = (id)=>ROOMS.find((r)=>r.id === id);
 const room = (id)=>{
@@ -286,31 +258,18 @@ export const roomCentre = (id)=>{
         z: (r.z1 + r.z2) / 2
     };
 };
-export const DIVISION_MEETING_ROOM = {
-    tech: 'bromo',
-    growth: 'semeru',
-    content: 'cikurai',
-    exec: 'merapi'
-};
-export function meetingRoomFor(participants, divisions) {
-    const divs = new Set(participants.map((p)=>divisions.get(p) ?? 'tech'));
-    if (divs.size === 1) {
-        const only = [
-            ...divs
-        ][0];
-        if (only !== 'exec') return DIVISION_MEETING_ROOM[only];
-    }
-    if (participants.length <= 4 && divs.has('exec')) return 'merapi';
-    return 'rinjani';
+// P4: một phòng họp lớn; CEO và trưởng phòng vào họp khi mục tiêu đang lập kế hoạch.
+export function meetingRoomFor(_participants, _divisions) {
+    return 'meeting';
 }
-function ringSeats(roomId, count, radius, offset = 0) {
+function ellipseSeats(roomId, count, rx, rz, offset = 0) {
     const c = roomCentre(roomId);
     return Array.from({
         length: count
     }, (_, i)=>{
         const a = offset + i / count * Math.PI * 2;
-        const x = c.x + Math.cos(a) * radius;
-        const z = c.z + Math.sin(a) * radius;
+        const x = c.x + Math.cos(a) * rx;
+        const z = c.z + Math.sin(a) * rz;
         return {
             x,
             z,
@@ -318,58 +277,37 @@ function ringSeats(roomId, count, radius, offset = 0) {
         };
     });
 }
+export const MEETING_TABLE_SIZE = {
+    rx: 2.0,
+    rz: 1.3
+};
 export const MEETING_ROOMS = {
-    merapi: {
-        id: 'merapi',
-        label: 'MERAPI',
-        roomId: 'merapi',
-        seats: ringSeats('merapi', 4, 1.5, Math.PI / 4)
-    },
-    rinjani: {
-        id: 'rinjani',
-        label: 'RINJANI',
-        roomId: 'rinjani',
-        seats: ringSeats('rinjani', 10, 2.7)
-    },
-    bromo: {
-        id: 'bromo',
-        label: 'BROMO',
-        roomId: 'bromo',
-        seats: ringSeats('bromo', 3, 1.3, Math.PI / 2)
-    },
-    semeru: {
-        id: 'semeru',
-        label: 'SEMERU',
-        roomId: 'semeru',
-        seats: ringSeats('semeru', 3, 1.3, Math.PI / 2)
-    },
-    cikurai: {
-        id: 'cikurai',
-        label: 'CIKURAI',
-        roomId: 'cikurai',
-        seats: ringSeats('cikurai', 3, 1.3, Math.PI / 2)
+    meeting: {
+        id: 'meeting',
+        label: 'PHÒNG HỌP',
+        roomId: 'meeting',
+        seats: ellipseSeats('meeting', 12, MEETING_TABLE_SIZE.rx + 0.8, MEETING_TABLE_SIZE.rz + 0.85, Math.PI / 12)
     }
 };
 export const MEETING_TABLES = Object.fromEntries(MEETING_ROOM_IDS.map((id)=>{
     const c = roomCentre(MEETING_ROOMS[id].roomId);
-    const r = id === 'rinjani' ? 2.0 : 0.95;
     return [
         id,
         {
             x: c.x,
             z: c.z,
-            rx: r,
-            rz: id === 'rinjani' ? 1.5 : 0.95
+            rx: MEETING_TABLE_SIZE.rx,
+            rz: MEETING_TABLE_SIZE.rz
         }
     ];
 }));
 export const CONFERENCE = {
-    x: roomCentre('rinjani').x,
-    z: roomCentre('rinjani').z,
+    x: roomCentre('meeting').x,
+    z: roomCentre('meeting').z,
     radius: 2.0
 };
 export const CONFERENCE_CHAIRS = {
-    count: 10,
+    count: 12,
     offset: 0,
     ring: 2.7
 };
@@ -494,7 +432,7 @@ export const GARDEN_BEDS = [
     }
 ];
 export const POOL_LOUNGERS = SUNBEDS;
-function mkDesk(index, division, seat, column, x, z, facing, side = 'near') {
+function mkDesk(index, division, seat, column, x, z, facing, side = 'near', level = 0) {
     return {
         index,
         x,
@@ -504,222 +442,165 @@ function mkDesk(index, division, seat, column, x, z, facing, side = 'near') {
         side,
         division,
         seat,
-        level: 0
+        level
     };
 }
-function devDesks() {
-    const r = room('dev');
-    const cx = (r.x1 + r.x2) / 2;
-    const cz = (r.z1 + r.z2) / 2;
-    return [
-        mkDesk(0, 'tech', 'manager', 0, cx - 3.4, cz, Math.PI / 2),
-        mkDesk(1, 'tech', 'staff', 1, cx + 2.0, cz - 2.6, -Math.PI / 2),
-        mkDesk(2, 'tech', 'staff', 2, cx + 2.0, cz + 2.6, -Math.PI / 2)
-    ];
-}
-function mktDesks() {
-    const r = room('mkt');
-    const cx = (r.x1 + r.x2) / 2;
-    const cz = (r.z1 + r.z2) / 2;
-    return [
-        mkDesk(3, 'growth', 'manager', 0, cx, cz - 3.4, Math.PI / 2),
-        mkDesk(4, 'growth', 'staff', 1, cx, cz, Math.PI / 2),
-        mkDesk(5, 'growth', 'staff', 2, cx, cz + 3.4, Math.PI / 2)
-    ];
-}
-function contentDesks() {
-    const r = room('content');
-    const cx = (r.x1 + r.x2) / 2;
-    const arcZ = r.z1 + 7.6;
-    return [
-        mkDesk(6, 'content', 'manager', 0, cx - 4.0, arcZ + 1.4, Math.PI),
-        mkDesk(7, 'content', 'staff', 1, cx, arcZ + 2.2, Math.PI),
-        mkDesk(8, 'content', 'staff', 2, cx + 4.0, arcZ + 1.4, Math.PI)
-    ];
+// P4: bàn của từng phòng ban. Cánh tây: một dãy 4 bàn nhìn về tường bắc. Tầng 1: lưới 2x2 (phòng CEO: 2 bàn).
+export const WEST_DESK_X = [
+    -25.6,
+    -22.6,
+    -19.6,
+    -16.6
+];
+function departmentDesks() {
+    const out = [];
+    for (const d of DEPARTMENT_ROOMS){
+        const r = room(d.id);
+        const cx = (r.x1 + r.x2) / 2;
+        let spots;
+        if (d.level === 0) spots = WEST_DESK_X.map((x)=>[
+                x,
+                r.z1 + 1.6
+            ]);
+        else if (d.id === 'executive') spots = [
+            [
+                cx - 2.0,
+                r.z1 + 1.95
+            ],
+            [
+                cx + 2.0,
+                r.z1 + 1.95
+            ]
+        ];
+        else spots = [
+            [
+                cx - 2.0,
+                r.z1 + 1.95
+            ],
+            [
+                cx + 2.0,
+                r.z1 + 1.95
+            ],
+            [
+                cx - 2.0,
+                r.z1 + 5.45
+            ],
+            [
+                cx + 2.0,
+                r.z1 + 5.45
+            ]
+        ];
+        spots.forEach(([x, z], i)=>{
+            out.push(mkDesk(out.length, d.id, i === 0 ? 'manager' : 'staff', i, x, z, 0, 'near', d.level));
+        });
+    }
+    return out;
 }
 export const ROOM_PROPS = (()=>{
     const out = [];
-    const dev = room('dev');
-    const mkt = room('mkt');
-    const content = room('content');
-    const devInnerW = dev.x1 + 0.15;
+    const server = room('server');
+    for (const [i, z] of [
+        server.z1 + 1.2,
+        server.z1 + 2.6,
+        server.z1 + 4.0
+    ].entries()){
+        out.push({
+            id: `server-rack-${i}`,
+            room: 'server',
+            kind: 'rack',
+            x: server.x1 + 0.6,
+            z,
+            hw: 0.45,
+            hd: 0.6,
+            h: 2.1,
+            level: 0
+        });
+    }
     out.push({
-        id: 'dev-rack',
-        room: 'dev',
-        kind: 'rack',
-        x: devInnerW + 0.45,
-        z: dev.z1 + 2.2,
-        hw: 0.45,
-        hd: 0.6,
-        h: 2.1
-    });
-    out.push({
-        id: 'dev-whiteboard',
-        room: 'dev',
+        id: 'server-whiteboard',
+        room: 'server',
         kind: 'whiteboard',
-        x: devInnerW + 0.12,
-        z: (dev.z1 + dev.z2) / 2,
+        x: server.x1 + 0.15 + 0.12,
+        z: server.z2 - 2.4,
         hw: 0.12,
-        hd: 1.6,
-        h: 2.2
+        hd: 1.4,
+        h: 2.2,
+        level: 0
     });
-    out.push({
-        id: 'dev-bench',
-        room: 'dev',
-        kind: 'bench',
-        x: devInnerW + 0.5,
-        z: dev.z2 - 2.4,
-        hw: 0.5,
-        hd: 1.1,
-        h: 0.92
-    });
-    out.push({
-        id: 'dev-shelf',
-        room: 'dev',
-        kind: 'shelf',
-        x: (dev.x1 + dev.x2) / 2 + 3.6,
-        z: dev.z1 + 0.4,
-        hw: 1.2,
-        hd: 0.22,
-        h: 1.9
-    });
-    out.push({
-        id: 'dev-plant',
-        room: 'dev',
-        kind: 'plant',
-        x: dev.x2 - 1.2,
-        z: dev.z2 - 1.2,
-        hw: 0.32,
-        hd: 0.32,
-        h: 1.1
-    });
-    out.push({
-        id: 'mkt-screenwall',
-        room: 'mkt',
-        kind: 'screenwall',
-        x: (mkt.x1 + mkt.x2) / 2,
-        z: mkt.z1 + 0.45,
-        hw: 2.4,
-        hd: 0.22,
-        h: 2.0
-    });
-    out.push({
-        id: 'mkt-shelf',
-        room: 'mkt',
-        kind: 'shelf',
-        x: mkt.x1 + 0.55,
-        z: mkt.z2 - 3.0,
-        hw: 0.3,
-        hd: 1.6,
-        h: 1.7
-    });
-    out.push({
-        id: 'mkt-nook',
-        room: 'mkt',
-        kind: 'nook',
-        x: mkt.x1 + 2.2,
-        z: mkt.z2 - 2.0,
-        hw: 0.55,
-        hd: 0.55,
-        h: 0.42
-    });
-    out.push({
-        id: 'mkt-plant',
-        room: 'mkt',
-        kind: 'plant',
-        x: mkt.x2 - 1.2,
-        z: mkt.z1 + 1.2,
-        hw: 0.32,
-        hd: 0.32,
-        h: 1.1
-    });
-    const innerS = content.z2 - 0.15;
-    const innerN = content.z1 + 0.15;
-    const innerW = content.x1 + 0.15;
-    const innerE = content.x2 - 0.15;
-    const cx = (content.x1 + content.x2) / 2;
-    out.push({
-        id: 'content-backdrop',
-        room: 'content',
-        kind: 'backdrop',
-        x: cx,
-        z: innerS - 0.12,
-        hw: 2.4,
-        hd: 0.12,
-        h: 2.4
-    });
-    out.push({
-        id: 'content-tripod',
-        room: 'content',
-        kind: 'tripod',
-        x: cx,
-        z: innerS - 2.4,
-        hw: 0.25,
-        hd: 0.25,
-        h: 1.55,
-        facing: 0
-    });
-    out.push({
-        id: 'content-light',
-        room: 'content',
-        kind: 'lightstand',
-        x: cx - 2.6,
-        z: innerS - 2.0,
-        hw: 0.25,
-        hd: 0.25,
-        h: 1.9,
-        facing: Math.atan2(cx - (cx - 2.6), innerS - 0.12 - (innerS - 2.0))
-    });
-    out.push({
-        id: 'content-shelf-w',
-        room: 'content',
-        kind: 'shelf',
-        x: innerW + 0.3,
-        z: innerN + 1.7,
-        hw: 0.3,
-        hd: 1.5,
-        h: 1.9
-    });
-    out.push({
-        id: 'content-shelf-e',
-        room: 'content',
-        kind: 'shelf',
-        x: innerE - 0.3,
-        z: innerN + 1.7,
-        hw: 0.3,
-        hd: 1.5,
-        h: 1.9
-    });
-    out.push({
-        id: 'content-bench',
-        room: 'content',
-        kind: 'bench',
-        x: cx,
-        z: innerN + 0.7,
-        hw: 1.7,
-        hd: 0.5,
-        h: 0.92
-    });
-    out.push({
-        id: 'content-plant-w',
-        room: 'content',
-        kind: 'plant',
-        x: innerW + 0.55,
-        z: innerS - 0.8,
-        hw: 0.3,
-        hd: 0.3,
-        h: 1.1
-    });
-    out.push({
-        id: 'content-plant-e',
-        room: 'content',
-        kind: 'plant',
-        x: innerE - 0.55,
-        z: innerS - 0.8,
-        hw: 0.3,
-        hd: 0.3,
-        h: 1.1
-    });
+    for (const d of DEPARTMENT_ROOMS){
+        const r = room(d.id);
+        const cx = (r.x1 + r.x2) / 2;
+        const level = d.level;
+        if (level === 0) {
+            out.push({
+                id: `${d.id}-whiteboard`,
+                room: d.id,
+                kind: 'whiteboard',
+                x: r.x1 + 0.15 + 0.12,
+                z: r.z1 + 2.5,
+                hw: 0.12,
+                hd: 1.0,
+                h: 2.2,
+                level
+            });
+            out.push({
+                id: `${d.id}-shelf`,
+                room: d.id,
+                kind: 'shelf',
+                x: -22.6,
+                z: r.z2 - 0.4,
+                hw: 1.2,
+                hd: 0.22,
+                h: 1.9,
+                level
+            });
+            out.push({
+                id: `${d.id}-plant`,
+                room: d.id,
+                kind: 'plant',
+                x: r.x2 - 0.6,
+                z: r.z1 + 0.55,
+                hw: 0.32,
+                hd: 0.32,
+                h: 1.1,
+                level
+            });
+        } else {
+            out.push({
+                id: `${d.id}-plant`,
+                room: d.id,
+                kind: 'plant',
+                x: r.x2 - 0.6,
+                z: r.z1 + 0.6,
+                hw: 0.32,
+                hd: 0.32,
+                h: 1.1,
+                level
+            });
+            out.push({
+                id: `${d.id}-shelf`,
+                room: d.id,
+                kind: 'shelf',
+                x: cx,
+                z: r.z1 + 0.4,
+                hw: 1.0,
+                hd: 0.22,
+                h: 1.9,
+                level
+            });
+            if (d.id === 'executive') out.push({
+                id: 'executive-nook',
+                room: d.id,
+                kind: 'nook',
+                x: cx,
+                z: r.z2 - 3.0,
+                hw: 0.55,
+                hd: 0.55,
+                h: 0.42,
+                level
+            });
+        }
+    }
     return out;
 })();
 export function desksForDivision(div) {
@@ -797,17 +678,17 @@ export function visitorSpot(desk) {
 export const BOARD_D = 0.14;
 export const BOARD_REVEAL = 0.35;
 export const KANBAN_BOARD = {
-    x: roomCentre('rinjani').x,
+    x: roomCentre('meeting').x,
     y: LEVEL_H + 1.55,
-    z: room('rinjani').z1 + WALL_T + BOARD_D / 2 + 0.02,
+    z: room('meeting').z1 + WALL_T + BOARD_D / 2 + 0.02,
     w: 6.0,
     h: 2.4
 };
 export const BOARD_COLUMNS = [
-    'TODO',
-    'JALAN',
-    'REVIEW',
-    'SELESAI'
+    'CHỜ',
+    'ĐANG LÀM',
+    'KIỂM TRA',
+    'XONG'
 ];
 export const RECEPTION = {
     x: -7.0,
@@ -1139,15 +1020,13 @@ export function wrapAngle(a) {
     if (r <= -Math.PI) r += TAU;
     return r;
 }
-export const CEO_ROOM_ROLES = [
-    'ceo',
-    'manager'
-];
+// P4: phòng Chủ tịch (bộ CEO_SUITE của Hermes) không cho agent đi dạo vào.
+export const CEO_ROOM_ROLES = [];
 export function mayEnterCeoRoom(role) {
     return CEO_ROOM_ROLES.includes(role);
 }
 export function insideCeoRoom(x, z, pad = 0) {
-    const r = ROOMS.find((room)=>room.id === 'ceo');
+    const r = ROOMS.find((room)=>room.id === 'chairman');
     if (!r) return false;
     return x > r.x1 - pad && x < r.x2 + pad && z > r.z1 - pad && z < r.z2 + pad;
 }
@@ -1239,54 +1118,29 @@ export const CEO_SUITE = {
         y1: 2.1
     }
 };
-function execDesks() {
-    const d = CEO_SUITE.desk;
-    return [
-        {
-            ...mkDesk(9, 'exec', 'manager', 0, d.x, d.z, Math.PI, 'far'),
-            level: 1,
-            seatDist: d.z - CEO_SUITE.bossChair.z
-        }
-    ];
-}
-export const DESKS = [
-    ...devDesks(),
-    ...mktDesks(),
-    ...contentDesks(),
-    ...execDesks()
-];
-const OVERFLOW_ORDER = [
-    'tech',
-    'growth',
-    'content',
-    'exec'
-];
+export const DESKS = departmentDesks();
+// P4: xếp bàn cho agent của roster. members: [{ name, division (department id), lead?, order? }].
+// Trưởng phòng ngồi bàn đầu phòng mình; phòng hết bàn thì sang bàn trống của phòng khác (theo thứ tự DEPARTMENT_ROOMS).
+// Trả về Map name -> chỉ số bàn (null khi hết bàn).
 export function assignDesks(members) {
     const out = new Map();
     const free = new Set(DESKS.map((d)=>d.index));
-    const allowed = (m, d)=>d.level === 0 || mayEnterCeoRoom(m.role);
-    const order = (a, b)=>(a.busy ? 0 : 1) - (b.busy ? 0 : 1) || a.name.localeCompare(b.name);
+    const order = (a, b)=>(b.lead ? 1 : 0) - (a.lead ? 1 : 0) || (a.order ?? 0) - (b.order ?? 0) || String(a.name).localeCompare(String(b.name));
     const overflow = [];
-    for (const div of [
-        'exec',
-        'tech',
-        'growth',
-        'content'
-    ]){
+    const known = new Set(DEPARTMENT_IDS);
+    for (const div of DEPARTMENT_IDS){
         const pool = desksForDivision(div);
         for (const m of members.filter((x)=>x.division === div).sort(order)){
-            const desk = pool.find((d)=>free.has(d.index) && allowed(m, d));
+            const desk = pool.find((d)=>free.has(d.index));
             if (desk) {
                 free.delete(desk.index);
                 out.set(m.name, desk.index);
-            } else {
-                overflow.push(m);
-            }
+            } else overflow.push(m);
         }
     }
-    const spare = OVERFLOW_ORDER.flatMap((div)=>desksForDivision(div));
+    for (const m of members.filter((x)=>!known.has(x.division)))overflow.push(m);
     for (const m of overflow.sort(order)){
-        const desk = spare.find((d)=>free.has(d.index) && allowed(m, d));
+        const desk = DESKS.find((d)=>free.has(d.index));
         if (desk) free.delete(desk.index);
         out.set(m.name, desk ? desk.index : null);
     }
@@ -1314,9 +1168,8 @@ const OUT = WALL_T / 2;
 export function courtyardWallSegments() {
     const out = [];
     const ENCLOSED = [
-        'dev',
-        'mkt',
-        'content',
+        'server',
+        ...DEPARTMENT_ROOMS.filter((d)=>d.level === 0).map((d)=>d.id),
         'leisure',
         'pantry'
     ];
@@ -1377,8 +1230,7 @@ export const FOOTPRINTS = [
     ].map(([x, z], i)=>fp(`terrace-col-${i}`, x, z, 0.28, 0.28, WALL_H, 'wall')),
     wallSeg('lobby-n-w', -14, 16, -4, 16),
     wallSeg('lobby-n-e', 4, 16, 14, 16),
-    wallSeg('part-dev-mkt', WORK_X1, -6.9, WORK_X2, -6.9),
-    wallSeg('part-mkt-content', WORK_X1, 6.9, WORK_X2, 6.9),
+    ...WEST_SPLITS.slice(1, -1).map((z, i)=>wallSeg(`part-west-${i}`, WORK_X1, z, WORK_X2, z)),
     wallSeg('part-leisure-pantry', 14 + WALL_T / 2, 2, ROOM_W, 2),
     ...(()=>{
         const out = [];
@@ -1402,7 +1254,7 @@ export const FOOTPRINTS = [
         }
         return out;
     })(),
-    ...DESKS.filter((d)=>d.level === 0).flatMap((d)=>{
+    ...DESKS.flatMap((d)=>{
         const s = Math.sin(d.facing);
         const c = Math.cos(d.facing);
         const chair = {
@@ -1413,11 +1265,11 @@ export const FOOTPRINTS = [
         const hw = facesAlongX ? 0.85 : 0.5;
         const hd = facesAlongX ? 0.5 : 0.85;
         return [
-            fp(`desk-${d.index}`, d.x, d.z, hw, hd, 0.72, 'desk'),
-            fp(`chair-${d.index}`, chair.x, chair.z, 0.32, 0.32, 0.5, 'seat')
+            fp(`desk-${d.index}`, d.x, d.z, hw, hd, 0.72, 'desk', d.level),
+            fp(`chair-${d.index}`, chair.x, chair.z, 0.32, 0.32, 0.5, 'seat', d.level)
         ];
     }),
-    ...ROOM_PROPS.map((p)=>fp(p.id, p.x, p.z, p.hw, p.hd, p.h, p.kind === 'nook' ? 'desk' : undefined)),
+    ...ROOM_PROPS.map((p)=>fp(p.id, p.x, p.z, p.hw, p.hd, p.h, p.kind === 'nook' ? 'desk' : undefined, p.level ?? 0)),
     ...TERRACE_PROPS.map((p)=>fp(p.id, p.x, p.z, p.hw, p.hd, p.h, p.kind === 'sofa' || p.kind === 'tbench' || p.kind === 'stool' ? 'seat' : p.kind === 'lowtable' || p.kind === 'longtable' || p.kind === 'workbar' ? 'desk' : undefined)),
     ...MEETING_ROOM_IDS.map((id)=>{
         const t = MEETING_TABLES[id];
@@ -1625,7 +1477,7 @@ export const IDLE_SPOTS = [
                 act: 'sofa',
                 seated: true,
                 face: faceToward(n.x - 0.95, n.z, n.x, n.z),
-                level: 0
+                level: n.level ?? 0
             },
             {
                 x: n.x + 0.95,
@@ -1633,7 +1485,7 @@ export const IDLE_SPOTS = [
                 act: 'sofa',
                 seated: true,
                 face: faceToward(n.x + 0.95, n.z, n.x, n.z),
-                level: 0
+                level: n.level ?? 0
             }
         ]),
     {
@@ -1814,23 +1666,26 @@ const PLAQUE_Y = 1.7;
 export const PLAQUE_T = 0.03;
 export const PLAQUE_W = 1.9;
 export const PLAQUE_H = 0.475;
-const MEETING_SET = new Set(MEETING_ROOM_IDS);
 const PLAQUE_AT = {
-    dev: {
-        x: -13.85 + PLAQUE_T / 2,
-        z: -9.65,
-        face: Math.PI / 2
-    },
-    mkt: {
-        x: -13.85 + PLAQUE_T / 2,
-        z: 4.15,
-        face: Math.PI / 2
-    },
-    content: {
-        x: -13.85 + PLAQUE_T / 2,
-        z: 18.03,
-        face: Math.PI / 2
-    },
+    ...Object.fromEntries(DEPARTMENT_ROOMS.map((d)=>{
+        const r = room(d.id);
+        if (d.level === 0) return [
+            d.id,
+            {
+                x: -13.85 + PLAQUE_T / 2,
+                z: r.z1 + 1.6,
+                face: Math.PI / 2
+            }
+        ];
+        return [
+            d.id,
+            {
+                x: r.door.x - r.door.hw - 1.5,
+                z: -11.35 + PLAQUE_T / 2,
+                face: 0
+            }
+        ];
+    })),
     leisure: {
         x: 13.85 - PLAQUE_T / 2,
         z: -0.3,
@@ -1841,33 +1696,13 @@ const PLAQUE_AT = {
         z: 4.3,
         face: -Math.PI / 2
     },
-    ceo: {
+    chairman: {
         x: -25.03,
         z: -11.35 + PLAQUE_T / 2,
         face: 0
     },
-    rinjani: {
+    meeting: {
         x: -16.8,
-        z: -11.35 + PLAQUE_T / 2,
-        face: 0
-    },
-    merapi: {
-        x: -5.2,
-        z: -11.35 + PLAQUE_T / 2,
-        face: 0
-    },
-    bromo: {
-        x: 3.5,
-        z: -11.35 + PLAQUE_T / 2,
-        face: 0
-    },
-    semeru: {
-        x: 12.2,
-        z: -11.35 + PLAQUE_T / 2,
-        face: 0
-    },
-    cikurai: {
-        x: 20.85,
         z: -11.35 + PLAQUE_T / 2,
         face: 0
     }
@@ -1877,7 +1712,7 @@ export const ROOM_PLAQUES = Object.keys(PLAQUE_AT).map((id)=>{
     const at = PLAQUE_AT[id];
     return {
         id,
-        text: MEETING_SET.has(id) ? `R. MEETING ${r.label}` : r.label,
+        text: r.label,
         x: at.x,
         y: r.level * LEVEL_H + PLAQUE_Y,
         z: at.z,
