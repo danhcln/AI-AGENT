@@ -114,7 +114,7 @@
     "^git(?:\\s+-C\\s+(?:\"[^\"]*\"|\\'[^\\']*\\'|[^\\s\"\\']+))?\\s+ls-remote(?:\\s+--(?:heads|tags|refs))*\\s+\\w[\\w.-]*(?:\\s+[\\w./*-]+)?\\s*$",
     "^git(?:\\s+-c\\s+user\\.(?:name|email)=(?:\\\"[^\\\"]*\\\"|[^\\s\\\"']+))+\\s+commit\\b",
     {
-      "pattern": "^(?:ls|dir|cat|type|head|tail|mkdir|echo|pwd|wc|grep|cmp|diff)(?:\\s|$)",
+      "pattern": "^(?:ls|dir|cat|type|head|tail|mkdir|echo|printf|tee|pwd|wc|grep|cmp|diff)(?:\\s|$)",
       "flags": "i"
     },
     "^python3?\\s+[^\\s-][^\\s]*\\.py(?:\\s|$)",
