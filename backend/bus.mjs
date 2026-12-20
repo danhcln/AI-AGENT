@@ -2,7 +2,7 @@
 // Chủ sở hữu: Backend. Giao diện theo contracts/interfaces.md mục 1.2.
 import { assertValid } from '../contracts/index.mjs';
 
-export const EVENT_TYPES = ['goal', 'task', 'approval', 'status'];
+export const EVENT_TYPES = ['goal', 'task', 'approval', 'status', 'log', 'usage', 'roster'];
 
 export function createBus() {
   const subs = new Set();
