@@ -7,7 +7,9 @@
       "display_name": "Ban điều hành",
       "title": "Giám đốc điều hành",
       "color": "#3366cc",
-      "desk": 0
+      "desk": 0,
+      "role": "lead",
+      "enabled": true
     },
     {
       "agent_id": "sales",
@@ -15,7 +17,9 @@
       "display_name": "Kinh doanh",
       "title": "Trưởng phòng kinh doanh",
       "color": "#2e9e5b",
-      "desk": 1
+      "desk": 1,
+      "role": "lead",
+      "enabled": true
     },
     {
       "agent_id": "marketing",
@@ -23,7 +27,9 @@
       "display_name": "Marketing",
       "title": "Trưởng phòng marketing",
       "color": "#e0762a",
-      "desk": 2
+      "desk": 2,
+      "role": "lead",
+      "enabled": true
     },
     {
       "agent_id": "solutions",
@@ -31,7 +37,9 @@
       "display_name": "Giải pháp AI",
       "title": "Kiến trúc sư giải pháp",
       "color": "#7a4fd0",
-      "desk": 3
+      "desk": 3,
+      "role": "lead",
+      "enabled": true
     },
     {
       "agent_id": "engineering",
@@ -39,7 +47,9 @@
       "display_name": "Kỹ thuật",
       "title": "Giám đốc kỹ thuật",
       "color": "#1a8fa8",
-      "desk": 4
+      "desk": 4,
+      "role": "lead",
+      "enabled": true
     },
     {
       "agent_id": "rnd",
@@ -47,7 +57,9 @@
       "display_name": "Nghiên cứu và phát triển",
       "title": "Trưởng nhóm R&D",
       "color": "#c23b6e",
-      "desk": 5
+      "desk": 5,
+      "role": "lead",
+      "enabled": true
     },
     {
       "agent_id": "qa",
@@ -55,7 +67,9 @@
       "display_name": "QA và Bảo mật",
       "title": "Trưởng QA và bảo mật",
       "color": "#d4382c",
-      "desk": 6
+      "desk": 6,
+      "role": "lead",
+      "enabled": true
     },
     {
       "agent_id": "customer-success",
@@ -63,7 +77,9 @@
       "display_name": "Chăm sóc khách hàng",
       "title": "Trưởng chăm sóc khách hàng",
       "color": "#2f7fd1",
-      "desk": 7
+      "desk": 7,
+      "role": "lead",
+      "enabled": true
     },
     {
       "agent_id": "finance",
@@ -71,7 +87,9 @@
       "display_name": "Tài chính",
       "title": "Giám đốc tài chính",
       "color": "#b8962e",
-      "desk": 8
+      "desk": 8,
+      "role": "lead",
+      "enabled": true
     },
     {
       "agent_id": "hr",
@@ -79,7 +97,9 @@
       "display_name": "Nhân sự",
       "title": "Trưởng phòng nhân sự",
       "color": "#8a5a44",
-      "desk": 9
+      "desk": 9,
+      "role": "lead",
+      "enabled": true
     }
   ]
 }
