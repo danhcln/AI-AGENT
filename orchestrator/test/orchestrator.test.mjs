@@ -1,0 +1,354 @@
+// Kiểm thử orchestrator với backend thật (port 0) và `claude` giả lập. Không gọi Claude thật.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createBackend } from '../../backend/index.mjs';
+import { mapHook } from '../../integration/hook-mapper.mjs';
+import { createOrchestrator, HOOK_MISSING } from '../index.mjs';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repo = join(here, '..', '..');
+const FAKE = join(here, 'fake-claude.mjs');
+const bases = [];
+after(() => { for (const b of bases) rmSync(b, { recursive: true, force: true }); });
+
+async function setup(scenario, config = {}) {
+  const base = mkdtempSync(join(tmpdir(), 'orch-test-'));
+  bases.push(base);
+  const root = join(base, 'root');
+  cpSync(join(repo, 'company'), join(root, 'company'), { recursive: true });
+  mkdirSync(join(root, 'office'), { recursive: true });
+  const backend = await createBackend({
+    root, dataDir: join(root, 'data'), officeDir: join(root, 'office'), port: 0, mapHook,
+  });
+  await backend.start();
+  const scenarioFile = join(base, 'scenario.json');
+  const logFile = join(base, 'calls.jsonl');
+  writeFileSync(scenarioFile, JSON.stringify(scenario));
+  process.env.FAKE_CLAUDE_SCENARIO = scenarioFile;
+  process.env.FAKE_CLAUDE_LOG = logFile;
+  const events = [];
+  backend.bus.subscribe((e) => events.push(e));
+  const logs = [];
+  const logger = { log: (...a) => logs.push(a.join(' ')), error: (...a) => logs.push(a.join(' ')) };
+  const make = (extra = {}) => createOrchestrator({
+    root, store: backend.store, bus: backend.bus, token: backend.token, port: backend.port,
+    config: { claudeBin: [process.execPath, FAKE], logger, ...config, ...extra },
+  });
+  const orch = make();
+  const calls = () => (existsSync(logFile)
+    ? readFileSync(logFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const ctx = { base, root, backend, store: backend.store, orch, make, calls, events, logs };
+  ctx.close = async () => { await ctx.orch.stop(); await backend.stop(); };
+  return ctx;
+}
+
+async function waitFor(fn, ms = 10_000, what = 'điều kiện') {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = fn();
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`Hết giờ chờ ${what}`);
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+
+const plan = (tasks, summary = 'Tóm tắt mục tiêu') => ({ goal_summary: summary, tasks });
+const ptask = (key, department, depends_on = []) => ({
+  key, title: `Việc ${key}`, department, brief: `Làm ${key}`, done_when: `Có file ${key}.md`, depends_on,
+});
+const PASS = { result: { verdict: 'pass', notes: 'đạt' } };
+const FAIL = (notes) => ({ result: { verdict: 'fail', notes } });
+const goalDone = (s, id) => ['done', 'failed'].includes(s.store.getGoal(id).status);
+const taskStatuses = (s, taskId) => s.events.filter((e) => e.type === 'task' && e.payload.id === taskId).map((e) => e.payload.status);
+const isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+test('kế hoạch hợp lệ (có khối ```json) → chạy đúng thứ tự phụ thuộc → done', async () => {
+  const p = plan([ptask('c', 'engineering', ['b']), ptask('a', 'rnd'), ptask('b', 'solutions', ['a'])]);
+  const s = await setup({
+    ceo: [{ result: `Đây là kế hoạch:\n\`\`\`json\n${JSON.stringify(p)}\n\`\`\`` }],
+    rnd: [{ result: 'Đã viết a.md', writeFiles: { 'a.md': '# A' } }],
+    solutions: [{ result: 'Đã viết b.md', writeFiles: { 'b.md': '# B' } }],
+    engineering: [{ result: 'Đã viết c.md', writeFiles: { 'c.md': '# C' } }],
+    qa: [PASS],
+  });
+  process.env.ANTHROPIC_API_KEY = 'khong-duoc-lo';
+  process.env.CLAUDECODE = '1';
+  await s.orch.start();
+  const g = s.store.createGoal('Làm đề xuất');
+  await waitFor(() => goalDone(s, g.id), 15_000, 'goal xong');
+  const goal = s.store.getGoal(g.id);
+  assert.equal(goal.status, 'done', goal.error);
+  assert.equal(goal.task_ids.length, 3);
+  assert.match(goal.summary, /Tóm tắt mục tiêu/);
+  const tasks = goal.task_ids.map((id) => s.store.getTask(id));
+  assert.deepEqual(tasks.map((t) => t.department), ['rnd', 'solutions', 'engineering']);
+  assert.deepEqual(tasks[2].depends_on, [tasks[1].id]);
+  assert.ok(tasks.every((t) => t.status === 'done' && t.qa.verdict === 'pass' && t.attempts === 1));
+  assert.deepEqual(tasks[0].deliverables, ['a.md']);
+
+  const calls = s.calls();
+  assert.deepEqual(calls.filter((c) => c.agent !== 'qa').map((c) => c.agent), ['ceo', 'rnd', 'solutions', 'engineering']);
+  for (const c of calls) {
+    assert.equal(c.cwd, join(s.root, 'workspace', g.id));
+    assert.equal(c.company_root, s.root);
+    assert.ok(c.has_token);
+    assert.ok(!c.args.includes('--bare') && !c.args.includes('--dangerously-skip-permissions'));
+    const i = c.args.indexOf('--setting-sources');
+    assert.deepEqual(c.args.slice(i, i + 5),
+      ['--setting-sources', 'project', '--settings', join(s.root, '.claude', 'settings.json'), '--strict-mcp-config']);
+    assert.deepEqual(c.leaked_env, []);
+    assert.ok(c.args.includes('--session-id') && c.args.includes('stream-json'));
+  }
+  const ceoCall = calls[0];
+  assert.match(ceoCall.prompt, /engineering: /); // danh sách phòng ban có trong prompt
+  const eng = calls.find((c) => c.agent === 'engineering');
+  assert.equal(eng.task_id, tasks[2].id);
+  delete process.env.ANTHROPIC_API_KEY;
+  delete process.env.CLAUDECODE;
+  assert.ok(eng.prompt.includes(join(s.root, 'workspace', g.id, 'b.md'))); // đường dẫn tuyệt đối của sản phẩm phụ thuộc
+  assert.match(eng.prompt, /Đã viết b\.md/);
+  assert.equal(eng.args[eng.args.indexOf('--allowedTools') + 1].includes(','), true);
+  assert.equal(s.store.lookupSession(eng.session_id).task_id, tasks[2].id);
+  assert.match(s.store.getMemory('engineering'), /Đã viết c\.md/);
+
+  const st = s.events.filter((e) => e.type === 'status' && e.payload.source === 'orchestrator').map((e) => e.payload);
+  assert.ok(st.some((e) => e.link?.kind === 'handoff' && e.link.from === 'ceo' && e.link.to === 'engineering'));
+  assert.ok(st.some((e) => e.link?.kind === 'report' && e.status === 'done'));
+  await s.close();
+});
+
+test('kế hoạch sai → nhắc CEO sửa một lần (resume) → vẫn sai → goal failed', async () => {
+  const s = await setup({
+    ceo: [{ result: JSON.stringify(plan([ptask('a', 'khong-co')])) }, { result: 'không phải JSON' }],
+  });
+  await s.orch.start();
+  const g = s.store.createGoal('Mục tiêu');
+  await waitFor(() => goalDone(s, g.id), 10_000, 'goal failed');
+  const goal = s.store.getGoal(g.id);
+  assert.equal(goal.status, 'failed');
+  assert.match(goal.error, /sau khi nhắc sửa/);
+  const calls = s.calls();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].resume, calls[0].session_id);
+  assert.match(calls[1].prompt, /khong-co/);
+  assert.equal(s.store.listTasks({ goal_id: g.id }).length, 0);
+  await s.close();
+});
+
+test('kế hoạch có vòng phụ thuộc → sửa được ở lần nhắc → chạy', async () => {
+  const s = await setup({
+    ceo: [
+      { result: JSON.stringify(plan([ptask('a', 'rnd', ['b']), ptask('b', 'rnd', ['a'])])) },
+      { result: JSON.stringify(plan([ptask('a', 'rnd')])) },
+    ],
+    qa: [PASS],
+  });
+  await s.orch.start();
+  const g = s.store.createGoal('Mục tiêu');
+  await waitFor(() => goalDone(s, g.id), 10_000, 'goal xong');
+  assert.equal(s.store.getGoal(g.id).status, 'done');
+  assert.match(s.calls()[1].prompt, /vòng/);
+  await s.close();
+});
+
+test('QA không đạt → làm lại kèm nhận xét → không đạt lần 2 → failed, việc phụ thuộc bị hủy', async () => {
+  const s = await setup({
+    ceo: [{ result: JSON.stringify(plan([ptask('a', 'marketing'), ptask('b', 'sales', ['a'])])) }],
+    marketing: [{ result: 'v1' }, { result: 'v2' }],
+    qa: [FAIL('Thiếu mục giá'), FAIL('Vẫn thiếu')],
+  });
+  await s.orch.start();
+  const g = s.store.createGoal('Mục tiêu');
+  await waitFor(() => goalDone(s, g.id), 10_000, 'goal xong');
+  const [a, b] = s.store.getGoal(g.id).task_ids.map((id) => s.store.getTask(id));
+  assert.equal(a.status, 'failed');
+  assert.match(a.error, /lần 2/);
+  assert.equal(a.attempts, 2);
+  assert.ok(taskStatuses(s, a.id).includes('needs_rework'));
+  assert.equal(b.status, 'cancelled');
+  assert.equal(s.store.getGoal(g.id).status, 'failed');
+  const work = s.calls().filter((c) => c.agent === 'marketing');
+  assert.equal(work.length, 2);
+  assert.match(work[1].prompt, /Thiếu mục giá/);
+  assert.equal(s.calls().filter((c) => c.agent === 'sales').length, 0);
+  await s.close();
+});
+
+test('QA không trả JSON → giữ qa_review, chấm lại một lần → failed, không bao giờ done', async () => {
+  const s = await setup({
+    ceo: [{ result: JSON.stringify(plan([ptask('a', 'rnd')])) }],
+    qa: [{ result: 'Tôi thấy ổn' }, { result: '{"verdict":"maybe"}' }],
+  });
+  await s.orch.start();
+  const g = s.store.createGoal('Mục tiêu');
+  await waitFor(() => goalDone(s, g.id), 10_000, 'goal xong');
+  const t = s.store.getTask(s.store.getGoal(g.id).task_ids[0]);
+  assert.equal(t.status, 'failed');
+  assert.match(t.error, /QA không trả kết quả hợp lệ/);
+  assert.ok(!taskStatuses(s, t.id).includes('done'));
+  assert.equal(s.calls().filter((c) => c.agent === 'qa').length, 2);
+  await s.close();
+});
+
+test('approval pending → waiting_approval → duyệt → --resume, guard cho phép đúng một lần → done', async () => {
+  const action = { tool_name: 'Bash', tool_input: { command: 'git push origin main' } };
+  const s = await setup({
+    ceo: [{ result: JSON.stringify(plan([ptask('a', 'engineering')])) }],
+    engineering: [{ guard: action, result: 'Bị chặn, chờ duyệt' }, { guard: action, result: 'Đã push' }],
+    qa: [PASS],
+  });
+  await s.orch.start();
+  const g = s.store.createGoal('Mục tiêu');
+  const tid = await waitFor(() => s.store.getGoal(g.id).task_ids[0], 10_000, 'có việc');
+  await waitFor(() => s.calls().filter((c) => c.agent === 'engineering').length === 1
+    && !s.orch._state().active.includes(`task:${tid}`), 10_000, 'lượt đầu xong');
+  let t = s.store.getTask(tid);
+  assert.equal(t.status, 'waiting_approval');
+  assert.equal(t.approval_ids.length, 1);
+  const st = s.events.find((e) => e.type === 'status' && e.payload.status === 'waiting_approval' && e.payload.source === 'orchestrator');
+  assert.equal(st.payload.link.kind, 'approval_request');
+  assert.equal(s.calls().filter((c) => c.agent === 'qa').length, 0); // không đưa sang QA
+  s.store.decideApproval(t.approval_ids[0], 'approve', 'chu-tich');
+  await waitFor(() => goalDone(s, g.id), 10_000, 'goal xong');
+  t = s.store.getTask(tid);
+  assert.equal(t.status, 'done');
+  const work = s.calls().filter((c) => c.agent === 'engineering');
+  assert.equal(work[0].guard.decision, 'deny');
+  assert.equal(work[1].resume, work[0].session_id);
+  assert.match(work[1].prompt, /DUYỆT/);
+  assert.equal(work[1].guard.decision, 'allow');
+  assert.equal(s.store.getApproval(t.approval_ids[0]).status, 'consumed');
+  assert.ok(s.logs.some((l) => /--resume giữ nguyên session_id/.test(l)));
+  await s.close();
+});
+
+test('approval bị từ chối → chạy tiếp; agent báo không thể → failed', async () => {
+  const action = { tool_name: 'Bash', tool_input: { command: 'npm publish' } };
+  const s = await setup({
+    ceo: [{ result: JSON.stringify(plan([ptask('a', 'engineering')])) }],
+    engineering: [{ guard: action, result: 'chờ' }, { result: 'KHONG_THE_HOAN_THANH: cần publish', sessionId: 'new' }],
+  });
+  await s.orch.start();
+  const g = s.store.createGoal('Mục tiêu');
+  await waitFor(() => s.store.listTasks({ status: 'waiting_approval' }).length === 1, 10_000, 'chờ duyệt');
+  const t0 = s.store.listTasks({ status: 'waiting_approval' })[0];
+  s.store.decideApproval(t0.approval_ids[0], 'reject', 'chu-tich');
+  await waitFor(() => goalDone(s, g.id), 10_000, 'goal xong');
+  const t = s.store.getTask(t0.id);
+  assert.equal(t.status, 'failed');
+  assert.match(t.error, /bị từ chối/);
+  const work = s.calls().filter((c) => c.agent === 'engineering');
+  assert.match(work[1].prompt, /TỪ CHỐI/);
+  // --resume trả session_id mới: đăng ký lại và ghi nhận.
+  assert.notEqual(t.session_id, work[0].session_id);
+  assert.equal(s.store.lookupSession(t.session_id).task_id, t.id);
+  assert.ok(s.logs.some((l) => /--resume ĐỔI session_id/.test(l)));
+  await s.close();
+});
+
+test('rate limit → rate_limited với resume_at, tạm dừng giao việc, hết giờ thì chạy tiếp', async () => {
+  const reset = Math.ceil(Date.now() / 1000) + 2;
+  const s = await setup({
+    ceo: [{ result: JSON.stringify(plan([ptask('a', 'rnd'), ptask('b', 'marketing')])) }],
+    rnd: [{ rateLimit: `Claude AI usage limit reached|${reset}` }, { result: 'ok' }],
+    marketing: [{ result: 'ok' }],
+    qa: [PASS],
+  });
+  await s.orch.start();
+  const g = s.store.createGoal('Mục tiêu');
+  await waitFor(() => s.store.listTasks({ status: 'rate_limited' }).length === 1, 10_000, 'rate_limited');
+  const t = s.store.listTasks({ status: 'rate_limited' })[0];
+  assert.equal(Date.parse(t.resume_at), reset * 1000);
+  await new Promise((r) => setTimeout(r, 600));
+  assert.equal(s.calls().filter((c) => c.agent === 'marketing').length, 0, 'không giao việc mới khi tạm dừng');
+  assert.ok(s.events.some((e) => e.type === 'status' && e.payload.status === 'rate_limited'));
+  await waitFor(() => goalDone(s, g.id), 10_000, 'goal xong');
+  assert.equal(s.store.getGoal(g.id).status, 'done');
+  assert.equal(s.store.getTask(t.id).attempts, 2);
+  await s.close();
+});
+
+test('quá max_minutes → dừng cả cây tiến trình, việc failed', async () => {
+  const s = await setup({
+    ceo: [{ result: JSON.stringify(plan([ptask('a', 'rnd')])) }],
+    rnd: [{ hang: true }],
+  }, { minuteMs: 400 });
+  await s.orch.start();
+  const g = s.store.createGoal('Mục tiêu');
+  await waitFor(() => goalDone(s, g.id), 15_000, 'goal xong');
+  const t = s.store.getTask(s.store.getGoal(g.id).task_ids[0]);
+  assert.equal(t.status, 'failed');
+  assert.match(t.error, /Quá thời gian/);
+  const call = s.calls().find((c) => c.agent === 'rnd');
+  await waitFor(() => !isAlive(call.pid) && !isAlive(call.grandchild_pid), 3000, 'tiến trình dừng');
+  await s.close();
+});
+
+test('khởi động lại giữa chừng: running → queued và chạy lại', async () => {
+  const s = await setup({
+    ceo: [{ result: JSON.stringify(plan([ptask('a', 'rnd')])) }],
+    rnd: [{ hang: true }, { result: 'ok' }],
+    qa: [PASS],
+  });
+  await s.orch.start();
+  const g = s.store.createGoal('Mục tiêu');
+  await waitFor(() => s.calls().some((c) => c.agent === 'rnd'), 10_000, 'đang chạy');
+  const tid = s.store.getGoal(g.id).task_ids[0];
+  assert.equal(s.store.getTask(tid).status, 'running');
+  await s.orch.stop();
+  const call = s.calls().find((c) => c.agent === 'rnd');
+  await waitFor(() => !isAlive(call.pid), 3000, 'tiến trình dừng');
+  assert.equal(s.store.getTask(tid).status, 'running'); // dừng không ghi kết quả
+  s.orch = s.make();
+  await s.orch.start();
+  await waitFor(() => goalDone(s, g.id), 10_000, 'goal xong');
+  assert.ok(taskStatuses(s, tid).includes('queued'));
+  assert.equal(s.store.getTask(tid).status, 'done');
+  assert.equal(s.store.getTask(tid).attempts, 2);
+  await s.close();
+});
+
+test('requireHooks: lượt chạy không có sự kiện hook → failed', async () => {
+  const s = await setup({
+    ceo: [{ result: JSON.stringify(plan([ptask('a', 'rnd')])) }],
+    rnd: [{ result: 'ok', noHook: true }],
+  });
+  await s.orch.start();
+  const g = s.store.createGoal('Mục tiêu');
+  await waitFor(() => goalDone(s, g.id), 10_000, 'goal xong');
+  const t = s.store.getTask(s.store.getGoal(g.id).task_ids[0]);
+  assert.equal(t.status, 'failed');
+  assert.equal(t.error, HOOK_MISSING);
+  await s.close();
+});
+
+test('requireHooks false: không có hook vẫn chạy', async () => {
+  const s = await setup({
+    ceo: [{ result: JSON.stringify(plan([ptask('a', 'rnd')])), noHook: true }],
+    rnd: [{ result: 'ok', noHook: true }],
+    qa: [{ ...PASS, noHook: true }],
+  }, { requireHooks: false });
+  await s.orch.start();
+  const g = s.store.createGoal('Mục tiêu');
+  await waitFor(() => goalDone(s, g.id), 10_000, 'goal xong');
+  assert.equal(s.store.getGoal(g.id).status, 'done');
+  await s.close();
+});
+
+test('rate_limit_event status khác "allowed" → rate_limited với resume_at = resetsAt', async () => {
+  const reset = Math.floor(Date.now() / 1000) + 3600;
+  const s = await setup({
+    ceo: [{ result: JSON.stringify(plan([ptask('a', 'rnd')])) }],
+    rnd: [{ rateEvent: { status: 'rejected', resetsAt: reset, rateLimitType: 'five_hour' }, result: 'Lỗi', isError: true, exit: 1 }],
+  });
+  await s.orch.start();
+  s.store.createGoal('Mục tiêu');
+  await waitFor(() => s.store.listTasks({ status: 'rate_limited' }).length === 1, 10_000, 'rate_limited');
+  assert.equal(Date.parse(s.store.listTasks({ status: 'rate_limited' })[0].resume_at), reset * 1000);
+  assert.ok(s.orch._state().active.length === 0);
+  await s.close();
+});

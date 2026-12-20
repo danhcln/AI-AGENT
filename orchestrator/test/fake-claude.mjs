@@ -1,0 +1,98 @@
+// `claude` giả lập cho kiểm thử trên cloud. Không gọi mạng ngoài, không gọi Claude thật.
+// FAKE_CLAUDE_SCENARIO: file JSON { "<agent>": [bước, ...] }; lần gọi thứ n của agent dùng bước thứ n (hết thì dùng bước cuối).
+// FAKE_CLAUDE_LOG: file JSONL ghi mỗi lần gọi (tham số, pid, session, quyết định guard).
+// Một bước: { result, isError, exit, noResult, sessionId: "new", rateLimit: "<chữ>", rateEvent: {...},
+//             hang: true, writeFiles: { "<đường dẫn>": "<nội dung>" }, guard: { tool_name, tool_input },
+//             delayMs, stderr, noHook: true }
+// Mặc định giả lập gửi POST /hook (UserPromptSubmit) như hook http của .claude/settings.json; noHook: true để thử thiếu hook.
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { request } from 'node:http';
+
+const argv = process.argv.slice(2);
+const opt = (name) => {
+  const i = argv.indexOf(name);
+  return i >= 0 ? argv[i + 1] : null;
+};
+for (const bad of ['--bare', '--dangerously-skip-permissions']) {
+  if (argv.includes(bad)) { console.error(`fake-claude: cờ bị cấm ${bad}`); process.exit(97); }
+}
+const agent = opt('--agent') ?? 'unknown';
+const resume = opt('--resume');
+let sessionId = resume ?? opt('--session-id') ?? randomUUID();
+const logFile = process.env.FAKE_CLAUDE_LOG;
+const scenario = JSON.parse(readFileSync(process.env.FAKE_CLAUDE_SCENARIO, 'utf8'));
+
+const previous = logFile && existsSync(logFile)
+  ? readFileSync(logFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.agent === agent).length
+  : 0;
+const steps = scenario[agent] ?? [{ result: 'ok' }];
+const step = steps[Math.min(previous, steps.length - 1)];
+if (step.sessionId === 'new') sessionId = randomUUID();
+
+const out = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function post(path, body) {
+  return new Promise((resolve) => {
+    const data = JSON.stringify(body);
+    const req = request({
+      host: '127.0.0.1', port: Number(process.env.COMPANY_PORT), method: 'POST', path,
+      headers: { authorization: `Bearer ${process.env.COMPANY_TOKEN}`, 'content-type': 'application/json' },
+    }, (res) => {
+      let t = '';
+      res.on('data', (c) => { t += c; });
+      res.on('end', () => { try { resolve(JSON.parse(t)); } catch { resolve({ decision: 'deny', reason: t }); } });
+    });
+    req.on('error', (e) => resolve({ decision: 'deny', reason: e.message }));
+    req.end(data);
+  });
+}
+
+const entry = {
+  agent, n: previous, args: argv, pid: process.pid, session_id: sessionId, resume, cwd: process.cwd(),
+  task_id: process.env.COMPANY_TASK_ID ?? null, company_root: process.env.COMPANY_ROOT ?? null,
+  leaked_env: Object.keys(process.env).filter((k) => /^(CLAUDE|ANTHROPIC)/i.test(k)), has_token: Boolean(process.env.COMPANY_TOKEN), prompt: opt('-p'),
+};
+
+let grandchild = null;
+if (step.hang) {
+  grandchild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  entry.grandchild_pid = grandchild.pid;
+}
+if (!step.noHook) {
+  entry.hook = await post('/hook', { hook_event_name: 'UserPromptSubmit', session_id: sessionId, cwd: process.cwd(), prompt: 'x' });
+}
+if (step.guard) {
+  const r = await post('/api/guard/check', { session_id: sessionId, tool_name: step.guard.tool_name, tool_input: step.guard.tool_input });
+  entry.guard = r;
+}
+if (logFile) appendFileSync(logFile, `${JSON.stringify(entry)}\n`);
+
+out({ type: 'system', subtype: 'init', session_id: sessionId, cwd: process.cwd(), tools: [], model: opt('--model') });
+for (const [p, content] of Object.entries(step.writeFiles ?? {})) {
+  const full = join(process.cwd(), p);
+  mkdirSync(dirname(full), { recursive: true });
+  writeFileSync(full, content);
+}
+if (step.delayMs) await sleep(step.delayMs);
+if (step.hang) {
+  out({ type: 'assistant', session_id: sessionId, message: { content: [{ type: 'text', text: 'Đang làm...' }] } });
+  setInterval(() => {}, 1000);
+} else {
+  if (step.stderr) process.stderr.write(step.stderr);
+  if (step.rateEvent) out({ type: 'rate_limit_event', session_id: sessionId, rate_limit_info: step.rateEvent });
+  if (step.rateLimit) {
+    out({ type: 'result', subtype: 'success', is_error: true, result: step.rateLimit, session_id: sessionId });
+    process.exit(step.exit ?? 1);
+  }
+  const text = typeof step.result === 'string' ? step.result : JSON.stringify(step.result ?? 'ok');
+  out({ type: 'assistant', session_id: sessionId, message: { content: [{ type: 'text', text }] } });
+  if (!step.noResult) {
+    out({ type: 'result', subtype: step.isError ? 'error_during_execution' : 'success', is_error: Boolean(step.isError),
+      result: text, session_id: sessionId, num_turns: 1 });
+  }
+  process.exit(step.exit ?? 0);
+}

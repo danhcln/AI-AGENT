@@ -1,0 +1,73 @@
+// Đọc và kiểm tra kế hoạch CEO, đọc kết quả QA. Hàm thuần. Chủ sở hữu: Orchestrator.
+import { check } from '../contracts/index.mjs';
+
+// Lấy đối tượng JSON từ chữ agent trả về: bỏ khối ```json, hoặc cắt từ '{' đầu tới '}' cuối.
+export function extractJson(text) {
+  if (typeof text !== 'string') return { error: 'Không có kết quả chữ' };
+  const candidates = [];
+  const t = text.trim();
+  candidates.push(t);
+  const fence = t.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fence) candidates.push(fence[1].trim());
+  const a = t.indexOf('{');
+  const b = t.lastIndexOf('}');
+  if (a >= 0 && b > a) candidates.push(t.slice(a, b + 1));
+  for (const c of candidates) {
+    try {
+      const v = JSON.parse(c);
+      if (v && typeof v === 'object' && !Array.isArray(v)) return { value: v };
+    } catch { /* thử cách khác */ }
+  }
+  return { error: 'Không tìm thấy đối tượng JSON hợp lệ trong kết quả' };
+}
+
+// Trả về { plan, order } hoặc { errors: [...] }. order: các key theo thứ tự tô-pô (phụ thuộc đứng trước).
+export function validatePlan(text, departmentIds) {
+  const { value, error } = extractJson(text);
+  if (error) return { errors: [error] };
+  const errors = check('plan', value);
+  if (errors.length) return { errors };
+  const deps = new Set(departmentIds);
+  const keys = new Set();
+  for (const t of value.tasks) {
+    if (keys.has(t.key)) errors.push(`key "${t.key}" bị trùng`);
+    keys.add(t.key);
+    if (!deps.has(t.department)) errors.push(`Việc "${t.key}": không có phòng ban "${t.department}"`);
+  }
+  for (const t of value.tasks) {
+    for (const d of t.depends_on) {
+      if (d === t.key) errors.push(`Việc "${t.key}" phụ thuộc chính nó`);
+      else if (!keys.has(d)) errors.push(`Việc "${t.key}" phụ thuộc "${d}" không có trong kế hoạch`);
+    }
+  }
+  if (errors.length) return { errors };
+  const order = topoOrder(value.tasks);
+  if (!order) return { errors: ['depends_on tạo vòng phụ thuộc'] };
+  return { plan: value, order };
+}
+
+export function topoOrder(tasks) {
+  const byKey = new Map(tasks.map((t) => [t.key, t]));
+  const state = new Map(); // 1 đang thăm, 2 xong
+  const out = [];
+  const visit = (k) => {
+    if (state.get(k) === 2) return true;
+    if (state.get(k) === 1) return false;
+    state.set(k, 1);
+    for (const d of byKey.get(k).depends_on) if (!visit(d)) return false;
+    state.set(k, 2);
+    out.push(k);
+    return true;
+  };
+  for (const t of tasks) if (!visit(t.key)) return null;
+  return out;
+}
+
+// QA phải trả { verdict: 'pass'|'fail', notes }. Sai thì { error }.
+export function parseQa(text) {
+  const { value, error } = extractJson(text);
+  if (error) return { error };
+  if (value.verdict !== 'pass' && value.verdict !== 'fail') return { error: 'verdict phải là "pass" hoặc "fail"' };
+  const notes = typeof value.notes === 'string' ? value.notes : (value.notes == null ? '' : JSON.stringify(value.notes));
+  return { verdict: value.verdict, notes: notes.slice(0, 4000) };
+}

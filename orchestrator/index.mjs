@@ -1,0 +1,512 @@
+// Orchestrator: CEO lập kế hoạch, dispatcher giao việc theo phụ thuộc, runner chạy `claude -p`,
+// xử lý phê duyệt, QA, hạn mức và khởi động lại. Chủ sở hữu: Orchestrator.
+// Giao diện: contracts/interfaces.md mục 2. Mọi thay đổi trạng thái đi qua `store` (backend ghi file).
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { buildArgs, childEnv, resolveCommand, runClaude } from './runner.mjs';
+import { parseQa, validatePlan } from './plan.mjs';
+import { CANNOT_FINISH, ceoFixPrompt, ceoPrompt, qaPrompt, resumePrompt, workerPrompt } from './prompts.mjs';
+
+export { isRateLimit, parseResetAt, detectRateLimit } from './rate-limit.mjs';
+
+export const HOOK_MISSING = 'hook không chạy, dừng để an toàn';
+const TERMINAL = new Set(['done', 'failed', 'cancelled']);
+const RL_QA = 'Chạm giới hạn hạn mức khi chấm QA; sẽ chấm lại';
+const CHAIRMAN = 'chu-tich';
+const SKIP_DIRS = new Set(['.orchestrator', '.claude', '.git', 'node_modules']);
+const MAX_TIMER = 2 ** 31 - 1;
+
+const cut = (s, n) => {
+  const t = String(s ?? '').replace(/\s+/g, ' ').trim();
+  return t.length > n ? `${t.slice(0, n - 1)}…` : t;
+};
+
+export function defaultConfig() {
+  return {
+    maxParallel: 1,
+    claudeBin: process.env.CLAUDE_BIN || 'claude',
+    ceoAgent: 'ceo',
+    qaAgent: 'qa',
+    keepEnv: [], // biến CLAUDE*/ANTHROPIC* được giữ cho tiến trình con (mặc định bỏ hết)
+    requireHooks: true, // lượt chạy không có sự kiện hook nào của session đó thì coi là thất bại
+    minuteMs: 60_000, // độ dài một "phút" của max_minutes; kiểm thử đặt nhỏ
+    platform: process.platform,
+    logger: console,
+  };
+}
+
+export function listFiles(dir, since = 0) {
+  const out = [];
+  const walk = (d, rel) => {
+    let names;
+    try { names = readdirSync(d); } catch { return; }
+    for (const n of names.sort()) {
+      if (SKIP_DIRS.has(n)) continue;
+      const p = join(d, n);
+      let st;
+      try { st = statSync(p); } catch { continue; }
+      const r = rel ? `${rel}/${n}` : n;
+      if (st.isDirectory()) walk(p, r);
+      else if (st.mtimeMs >= since) out.push(r);
+      if (out.length >= 500) return;
+    }
+  };
+  walk(dir, '');
+  return out;
+}
+
+export function createOrchestrator({ root, store, bus, token, port, config = {} }) {
+  root = resolve(root); // đường dẫn tuyệt đối cho --settings và COMPANY_ROOT
+  const cfg = { ...defaultConfig(), ...config };
+  cfg.maxParallel = Math.max(1, Math.floor(Number(cfg.maxParallel) || 1));
+  const log = (...a) => cfg.logger?.log?.('[orchestrator]', ...a);
+  const warn = (...a) => (cfg.logger?.error ?? cfg.logger?.log)?.call(cfg.logger, '[orchestrator]', ...a);
+
+  const active = new Map(); // 'goal:<id>' | 'task:<id>' -> { kind, run }
+  const handledApprovals = new Set();
+  const hookSessions = new Set(); // session_id đã có sự kiện hook (status, source 'hook')
+  const hooksRan = (...ids) => !cfg.requireHooks || ids.some((id) => id && hookSessions.has(id));
+  const qaRetries = new Map();
+  let planPauseUntil = 0;
+  let stopped = true;
+  let unsubscribe = null;
+  let timer = null;
+  let scheduled = false;
+  let command = null;
+
+  // ---------- tiện ích ----------
+  const departments = () => store.listDepartments();
+  const deptByAgent = (agent) => departments().find((d) => d.agent === agent) ?? null;
+  const workspace = (goalId) => {
+    const p = join(root, 'workspace', goalId);
+    mkdirSync(p, { recursive: true });
+    return p;
+  };
+  const resultFile = (task) => join(workspace(task.goal_id), '.orchestrator', `${task.id}.md`);
+  const readResult = (task) => {
+    try { return readFileSync(resultFile(task), 'utf8'); } catch { return ''; }
+  };
+
+  function emit({ agent_id, department, status, task_id = null, session_id = null, detail, link }) {
+    const ev = {
+      v: 1, ts: new Date().toISOString(), agent_id, department, status, task_id, session_id, source: 'orchestrator',
+    };
+    if (detail) ev.detail = cut(detail, 200);
+    if (link) ev.link = link;
+    try { bus.publish('status', ev); } catch (e) { warn('Sự kiện status sai schema:', e.message); }
+  }
+  const ceoInfo = () => {
+    const d = deptByAgent(cfg.ceoAgent);
+    return { agent_id: cfg.ceoAgent, department: d?.id ?? 'executive' };
+  };
+  const emitTask = (t, status, detail, link) => emit({
+    agent_id: t.agent, department: t.department, status, task_id: t.id, session_id: t.session_id, detail, link,
+  });
+
+  function describe(res, dept) {
+    if (res.timedOut) return `Quá thời gian ${dept?.max_minutes ?? '?'} phút, đã dừng tiến trình`;
+    if (res.killed) return 'Lượt chạy bị dừng';
+    const tail = cut(res.resultText || res.stderr || '', 600);
+    if (res.exitCode !== 0) return `claude thoát mã ${res.exitCode ?? res.signal}${tail ? `: ${tail}` : ''}`;
+    if (res.isError) return `claude báo lỗi${tail ? `: ${tail}` : ''}`;
+    return `Không có kết quả từ claude${tail ? `: ${tail}` : ''}`;
+  }
+
+  function startRun({ key, kind, dept, prompt, sessionId, resume, cwd, taskId, onDone }) {
+    let run;
+    try {
+      command ??= resolveCommand(cfg.claudeBin, cfg.platform);
+      run = runClaude({
+        command,
+        args: buildArgs({ prompt, dept, sessionId, resume, settingsFile: join(root, '.claude', 'settings.json') }),
+        cwd,
+        env: childEnv(process.env, {
+          COMPANY_TOKEN: token, COMPANY_PORT: String(port), COMPANY_TASK_ID: taskId ?? '', COMPANY_ROOT: root,
+        }, cfg.keepEnv),
+        timeoutMs: dept.max_minutes * cfg.minuteMs,
+        platform: cfg.platform,
+      });
+    } catch (e) {
+      run = Promise.resolve({ ok: false, exitCode: null, stderr: e.message, resultText: '', rateLimit: null });
+      run.kill = () => {};
+    }
+    const entry = { kind, run };
+    active.set(key, entry);
+    run.then((res) => {
+      if (active.get(key) === entry) active.delete(key);
+      if (stopped) return;
+      try { onDone(res); } catch (e) { warn(`Lỗi xử lý kết quả ${key}:`, e.stack || e.message); }
+      schedule();
+    });
+  }
+
+  // ---------- lập kế hoạch ----------
+  function failGoal(goalId, msg) {
+    store.updateGoal(goalId, { status: 'failed', error: cut(msg, 2000) });
+    emit({ ...ceoInfo(), status: 'error', detail: `${goalId}: ${msg}` });
+  }
+
+  function startPlanning(goal) {
+    const d = deptByAgent(cfg.ceoAgent);
+    if (!d) { failGoal(goal.id, `Không có phòng ban nào dùng agent ${cfg.ceoAgent}`); return; }
+    if (goal.status !== 'planning') store.updateGoal(goal.id, { status: 'planning', error: null });
+    const sessionId = randomUUID();
+    store.registerSession(sessionId, { agent_id: d.agent, department: d.id, task_id: null });
+    emit({ agent_id: d.agent, department: d.id, status: 'working', session_id: sessionId, detail: `Lập kế hoạch ${goal.id}` });
+    startRun({
+      key: `goal:${goal.id}`, kind: 'plan', dept: d, prompt: ceoPrompt(goal, departments()), sessionId,
+      cwd: workspace(goal.id), onDone: (res) => onPlanDone(goal.id, d, res, sessionId, 0),
+    });
+  }
+
+  function onPlanDone(goalId, d, res, sessionId, round) {
+    const sid = res.sessionId || sessionId;
+    if (res.sessionId && res.sessionId !== sessionId) {
+      log(`CEO: session_id đổi ${sessionId} -> ${res.sessionId}`);
+      store.registerSession(res.sessionId, { agent_id: d.agent, department: d.id, task_id: null });
+    }
+    if (res.rateLimit) {
+      planPauseUntil = Math.max(planPauseUntil, res.rateLimit.resetAt.getTime());
+      emit({ agent_id: d.agent, department: d.id, status: 'rate_limited', session_id: sid,
+        detail: `Hạn mức: lập kế hoạch ${goalId} lại lúc ${res.rateLimit.resetAt.toISOString()}` });
+      return; // goal vẫn `planning`, tick sẽ chạy lại sau khi hết tạm dừng
+    }
+    if (!res.timedOut && !hooksRan(sessionId, res.sessionId)) { failGoal(goalId, `CEO: ${HOOK_MISSING}`); return; }
+    if (!res.ok) { failGoal(goalId, `CEO lỗi: ${describe(res, d)}`); return; }
+    const v = validatePlan(res.resultText, departments().map((x) => x.id));
+    if (v.errors) {
+      if (round >= 1) { failGoal(goalId, `Kế hoạch vẫn sai sau khi nhắc sửa: ${v.errors.join('; ')}`); return; }
+      log(`Kế hoạch ${goalId} sai, nhắc CEO sửa một lần:`, v.errors.join('; '));
+      emit({ agent_id: d.agent, department: d.id, status: 'working', session_id: sid, detail: `Sửa kế hoạch ${goalId}` });
+      startRun({
+        key: `goal:${goalId}`, kind: 'plan', dept: d, prompt: ceoFixPrompt(v.errors), resume: sid,
+        cwd: workspace(goalId), onDone: (r2) => onPlanDone(goalId, d, r2, sid, 1),
+      });
+      return;
+    }
+    try {
+      const keyToId = new Map();
+      const ids = [];
+      for (const key of v.order) {
+        const p = v.plan.tasks.find((t) => t.key === key);
+        const dept = store.getDepartment(p.department);
+        const task = store.createTask({
+          goal_id: goalId, title: p.title, brief: p.brief, department: dept.id, agent: dept.agent,
+          depends_on: p.depends_on.map((k) => keyToId.get(k)), done_when: p.done_when,
+        });
+        keyToId.set(key, task.id);
+        ids.push(task.id);
+      }
+      store.updateGoal(goalId, { status: 'running', task_ids: ids, summary: v.plan.goal_summary, error: null });
+      emit({ agent_id: d.agent, department: d.id, status: 'idle', session_id: sid,
+        detail: `Đã lập kế hoạch ${goalId}: ${ids.length} việc` });
+    } catch (e) {
+      failGoal(goalId, `Không tạo được việc từ kế hoạch: ${e.message}`);
+    }
+  }
+
+  // ---------- người làm ----------
+  function startWorker(task, resumeApproval = null) {
+    const d = store.getDepartment(task.department);
+    const cwd = workspace(task.goal_id);
+    let prompt;
+    let sessionId = null;
+    let resume = null;
+    if (resumeApproval && task.session_id) {
+      resume = task.session_id;
+      prompt = resumePrompt(resumeApproval);
+      handledApprovals.add(resumeApproval.id);
+    } else {
+      sessionId = randomUUID();
+      const deps = task.depends_on.map((id) => {
+        const dt = store.getTask(id);
+        return { task: dt, excerpt: readResult(dt) };
+      });
+      prompt = workerPrompt({ task, dept: d, deps, memory: store.getMemory(task.agent), cwd });
+    }
+    const sid = resume || sessionId;
+    store.registerSession(sid, { agent_id: task.agent, department: d.id, task_id: task.id });
+    const patch = { status: 'running', error: null, resume_at: null };
+    if (!resume) Object.assign(patch, { session_id: sessionId, attempts: task.attempts + 1 });
+    const t = store.updateTask(task.id, patch);
+    const ceo = ceoInfo();
+    emitTask(t, 'working',
+      resume ? `Tiếp tục ${t.id} sau quyết định ${resumeApproval.id}` : `${t.status === 'running' && task.status === 'needs_rework' ? 'Làm lại' : 'Nhận việc'} ${t.id}: ${t.title}`,
+      resume ? undefined : { kind: 'handoff', from: ceo.agent_id, to: t.agent });
+    const startedAt = Date.now() - 1000;
+    startRun({
+      key: `task:${t.id}`, kind: 'worker', dept: d, prompt, sessionId, resume, cwd, taskId: t.id,
+      onDone: (res) => onWorkerDone(t.id, d, res, { startedAt, resume, resumeApproval, cwd, sid }),
+    });
+  }
+
+  function onWorkerDone(id, d, res, { startedAt, resume, resumeApproval, cwd, sid }) {
+    let t = store.getTask(id);
+    if (resume) {
+      // Ghi lại hành vi thật của --resume để L1 xác minh (guard so khớp approval theo session_id).
+      if (res.sessionId && res.sessionId !== resume) log(`--resume ĐỔI session_id: ${resume} -> ${res.sessionId} (${id})`);
+      else log(`--resume giữ nguyên session_id ${resume} (${id})`);
+    }
+    if (res.sessionId && res.sessionId !== t.session_id) {
+      store.registerSession(res.sessionId, { agent_id: t.agent, department: d.id, task_id: t.id });
+      t = store.updateTask(id, { session_id: res.sessionId });
+    }
+    if (res.resultText) {
+      try {
+        mkdirSync(join(cwd, '.orchestrator'), { recursive: true });
+        writeFileSync(resultFile(t), String(res.resultText).slice(0, 20_000));
+      } catch (e) { warn('Không ghi được kết quả:', e.message); }
+    }
+    const deliverables = [...new Set([...t.deliverables, ...listFiles(cwd, startedAt)])].sort();
+    if (t.status === 'waiting_approval') {
+      store.updateTask(id, { deliverables });
+      return; // chờ Chủ tịch; không đưa sang QA
+    }
+    if (t.status !== 'running') return; // đã bị đổi trạng thái ở nơi khác
+    if (res.rateLimit) { rateLimited(t, res.rateLimit, false); return; }
+    if (!res.timedOut && !hooksRan(sid, res.sessionId)) {
+      failTask(t, HOOK_MISSING, { deliverables });
+      return;
+    }
+    if (!res.ok) { failTask(t, describe(res, d), { deliverables }); return; }
+    if (resumeApproval?.status === 'rejected' && String(res.resultText).includes(CANNOT_FINISH)) {
+      failTask(t, `Không thể hoàn thành khi hành động bị từ chối: ${cut(res.resultText, 500)}`, { deliverables });
+      return;
+    }
+    t = store.updateTask(id, { status: 'qa_review', deliverables, error: null });
+    emitTask(t, 'qa_review', `Xong ${t.id}, chờ QA`);
+  }
+
+  function failTask(t, msg, extra = {}) {
+    const n = store.updateTask(t.id, { ...extra, status: 'failed', error: cut(msg, 2000) });
+    emitTask(n, 'error', `${n.id} thất bại: ${msg}`);
+  }
+
+  function rateLimited(t, rl, duringQa) {
+    const n = store.updateTask(t.id, {
+      status: 'rate_limited', resume_at: rl.resetAt.toISOString(),
+      error: duringQa ? RL_QA : cut(`Chạm giới hạn hạn mức: ${rl.text}`, 2000),
+    });
+    emit({ agent_id: duringQa ? cfg.qaAgent : n.agent, department: duringQa ? (deptByAgent(cfg.qaAgent)?.id ?? 'qa') : n.department,
+      status: 'rate_limited', task_id: n.id, detail: `Hạn mức: tạm dừng đến ${n.resume_at}` });
+  }
+
+  // ---------- QA ----------
+  function startQa(task) {
+    const qd = deptByAgent(cfg.qaAgent);
+    if (!qd) { failTask(task, `Không có phòng ban nào dùng agent ${cfg.qaAgent}`); return; }
+    const wd = store.getDepartment(task.department);
+    const cwd = workspace(task.goal_id);
+    if (task.error === RL_QA) store.updateTask(task.id, { error: null });
+    const sessionId = randomUUID();
+    store.registerSession(sessionId, { agent_id: qd.agent, department: qd.id, task_id: task.id });
+    emit({ agent_id: qd.agent, department: qd.id, status: 'working', task_id: task.id, session_id: sessionId,
+      detail: `Chấm ${task.id}: ${task.title}`, link: { kind: 'report', from: task.agent, to: qd.agent } });
+    startRun({
+      key: `task:${task.id}`, kind: 'qa', dept: qd, sessionId, cwd, taskId: task.id,
+      prompt: qaPrompt({ task, dept: wd, files: listFiles(cwd), cwd }),
+      onDone: (res) => onQaDone(task.id, qd, res, sessionId),
+    });
+  }
+
+  function onQaDone(id, qd, res, sessionId) {
+    const t = store.getTask(id);
+    if (t.status !== 'qa_review') return;
+    if (res.rateLimit) { rateLimited(t, res.rateLimit, true); return; }
+    if (!res.timedOut && !hooksRan(sessionId, res.sessionId)) { failTask(t, `QA: ${HOOK_MISSING}`); return; }
+    const parsed = res.ok ? parseQa(res.resultText) : { error: describe(res, qd) };
+    if (parsed.error) {
+      const n = (qaRetries.get(id) ?? 0) + 1;
+      qaRetries.set(id, n);
+      if (n >= 2) {
+        qaRetries.delete(id);
+        failTask(t, `QA không trả kết quả hợp lệ sau 2 lần (không tính là đạt): ${parsed.error}`);
+      } else {
+        store.updateTask(id, { error: cut(`QA không trả kết quả hợp lệ (${parsed.error}); chấm lại`, 2000) });
+        emit({ agent_id: qd.agent, department: qd.id, status: 'error', task_id: id, detail: `QA ${id} không trả JSON hợp lệ, chấm lại` });
+      }
+      return; // vẫn ở qa_review
+    }
+    qaRetries.delete(id);
+    const qa = { verdict: parsed.verdict, notes: parsed.notes };
+    emit({ agent_id: qd.agent, department: qd.id, status: 'idle', task_id: id, detail: `QA ${id}: ${parsed.verdict}` });
+    if (parsed.verdict === 'pass') {
+      const n = store.updateTask(id, { status: 'done', qa, error: null });
+      const summary = cut(readResult(n).split('\n').find((l) => l.trim()) ?? '', 200);
+      try {
+        store.appendMemory(n.agent, `- ${new Date().toISOString().slice(0, 10)} ${n.id} ${cut(n.title, 100)}: ${summary || 'đạt QA'}`);
+      } catch (e) { warn('Không ghi được bộ nhớ:', e.message); }
+      const ceo = ceoInfo();
+      emitTask(n, 'done', `${n.id} đạt QA`, { kind: 'report', from: n.agent, to: ceo.agent_id });
+    } else if (t.qa.verdict === 'fail') {
+      failTask(t, `QA không đạt lần 2: ${cut(parsed.notes, 500)}`, { qa });
+    } else {
+      const n = store.updateTask(id, { status: 'needs_rework', qa });
+      emitTask(n, 'blocked', `QA không đạt ${n.id}, làm lại: ${parsed.notes}`);
+    }
+  }
+
+  // ---------- phê duyệt ----------
+  function onApproval(a) {
+    if (a.status === 'pending' && a.task_id) {
+      let t;
+      try { t = store.getTask(a.task_id); } catch { return; }
+      if (t.status !== 'running' || active.get(`task:${t.id}`)?.kind !== 'worker') return;
+      const n = store.updateTask(t.id, { status: 'waiting_approval' });
+      emitTask(n, 'waiting_approval', `Chờ duyệt ${a.id}: ${a.action.summary}`,
+        { kind: 'approval_request', from: n.agent, to: CHAIRMAN });
+    } else if (a.status === 'approved' || a.status === 'rejected') {
+      schedule();
+    }
+  }
+
+  // 'wait' | Approval (đã quyết, chưa xử lý) | null (không còn gì để chờ)
+  function pickDecision(t) {
+    const list = t.approval_ids.map((id) => { try { return store.getApproval(id); } catch { return null; } }).filter(Boolean);
+    if (list.some((a) => a.status === 'pending')) return 'wait';
+    const decided = list.filter((a) => (a.status === 'approved' || a.status === 'rejected') && !handledApprovals.has(a.id));
+    if (!decided.length) return null;
+    // Có cả duyệt và từ chối: ưu tiên tiếp tục với cái được duyệt trước.
+    return decided.find((a) => a.status === 'approved') ?? decided[decided.length - 1];
+  }
+
+  // ---------- dispatcher ----------
+  function schedule() {
+    if (scheduled || stopped) return;
+    scheduled = true;
+    setImmediate(() => {
+      scheduled = false;
+      if (stopped) return;
+      try { tick(); } catch (e) { warn('Lỗi dispatcher:', e.stack || e.message); }
+    });
+  }
+
+  function armTimer(ms) {
+    clearTimeout(timer);
+    timer = setTimeout(schedule, Math.min(Math.max(ms, 0) + 20, MAX_TIMER));
+    timer.unref?.();
+  }
+
+  function propagateCancel(goalId) {
+    for (let changed = true; changed;) {
+      changed = false;
+      const tasks = store.listTasks({ goal_id: goalId });
+      const byId = new Map(tasks.map((t) => [t.id, t]));
+      for (const t of tasks) {
+        if (t.status !== 'queued' && t.status !== 'blocked') continue;
+        const bad = t.depends_on.map((id) => byId.get(id)).find((x) => x && (x.status === 'failed' || x.status === 'cancelled'));
+        if (bad) {
+          const n = store.updateTask(t.id, { status: 'cancelled', error: `Việc phụ thuộc ${bad.id} ${bad.status === 'failed' ? 'thất bại' : 'bị hủy'}` });
+          emitTask(n, 'idle', `Hủy ${n.id}: ${n.error}`);
+          changed = true;
+        }
+      }
+    }
+  }
+
+  function maybeFinishGoal(goal) {
+    const tasks = store.listTasks({ goal_id: goal.id });
+    if (!tasks.length || !tasks.every((t) => TERMINAL.has(t.status))) return;
+    const ok = tasks.every((t) => t.status === 'done');
+    const head = (goal.summary ?? '').split('\n')[0];
+    const label = { done: 'xong', failed: 'thất bại', cancelled: 'bị hủy' };
+    const lines = tasks.map((t) => `- ${t.id} [${label[t.status]}] ${cut(t.title, 120)}`);
+    const summary = `${head}\nKết quả: ${tasks.filter((t) => t.status === 'done').length}/${tasks.length} việc đạt.\n${lines.join('\n')}`.slice(0, 4000);
+    const patch = { status: ok ? 'done' : 'failed', summary };
+    if (!ok) patch.error = cut(`Có việc không hoàn thành: ${tasks.filter((t) => t.status !== 'done').map((t) => t.id).join(', ')}`, 2000);
+    store.updateGoal(goal.id, patch);
+    emit({ ...ceoInfo(), status: ok ? 'done' : 'error', detail: `${goal.id} ${ok ? 'hoàn thành' : 'thất bại'}` });
+  }
+
+  function depsDone(t, byId) {
+    return t.depends_on.every((id) => byId.get(id)?.status === 'done');
+  }
+
+  function tick() {
+    const now = Date.now();
+    // 1. Hết giờ tạm dừng do hạn mức: đưa việc trở lại hàng đợi.
+    let pauseUntil = planPauseUntil;
+    for (const t of store.listTasks({ status: 'rate_limited' })) {
+      const at = Date.parse(t.resume_at ?? '') || 0;
+      if (at <= now) {
+        const qa = t.error === RL_QA;
+        const n = store.updateTask(t.id, qa ? { status: 'qa_review', resume_at: null } : { status: 'queued', resume_at: null, error: null });
+        emitTask(n, 'idle', `Hết tạm dừng hạn mức, ${qa ? 'chấm QA lại' : 'xếp lại hàng đợi'} ${n.id}`);
+      } else {
+        pauseUntil = Math.max(pauseUntil, at);
+      }
+    }
+    if (pauseUntil > now) { armTimer(pauseUntil - now); return; } // không giao việc mới khi đang tạm dừng
+    planPauseUntil = 0;
+
+    // 2. Hủy việc có phụ thuộc thất bại, kết thúc mục tiêu đã xong.
+    const goals = store.listGoals();
+    for (const g of goals.filter((x) => x.status === 'running')) {
+      propagateCancel(g.id);
+      maybeFinishGoal(store.getGoal(g.id));
+    }
+
+    const free = () => active.size < cfg.maxParallel;
+    // 3. Lập kế hoạch cho mục tiêu mới (hoặc đang planning mà chưa có lượt chạy, ví dụ sau khởi động lại).
+    for (const g of store.listGoals()) {
+      if (!free()) return;
+      if ((g.status === 'new' || g.status === 'planning') && !active.has(`goal:${g.id}`)) startPlanning(g);
+    }
+
+    // 4. Giao việc: ưu tiên việc đang dở (QA, phê duyệt, làm lại), rồi đến việc mới đủ phụ thuộc.
+    const running = new Set(store.listGoals().filter((g) => g.status === 'running').map((g) => g.id));
+    const tasks = store.listTasks().filter((t) => running.has(t.goal_id));
+    const byId = new Map(store.listTasks().map((t) => [t.id, t]));
+    for (const pass of [1, 2]) {
+      for (const t of tasks) {
+        if (!free()) return;
+        if (active.has(`task:${t.id}`)) continue;
+        const cur = store.getTask(t.id);
+        if (pass === 1) {
+          if (cur.status === 'qa_review') startQa(cur);
+          else if (cur.status === 'needs_rework') startWorker(cur);
+          else if (cur.status === 'waiting_approval') {
+            const a = pickDecision(cur);
+            if (a === 'wait') continue;
+            if (a) startWorker(cur, a);
+            else store.updateTask(cur.id, { status: 'queued' }); // không còn phê duyệt nào để chờ
+          }
+        } else if (cur.status === 'queued' && depsDone(cur, byId)) {
+          startWorker(cur);
+        }
+      }
+    }
+  }
+
+  return {
+    async start() {
+      if (!stopped) return;
+      stopped = false;
+      // Khởi động lại: việc đang chạy dở (không còn tiến trình) đưa về hàng đợi; rate_limited giữ nguyên.
+      for (const t of store.listTasks({ status: 'running' })) {
+        const n = store.updateTask(t.id, { status: 'queued' });
+        log(`Khởi động lại: ${n.id} running -> queued`);
+      }
+      unsubscribe = bus.subscribe(({ type, payload }) => {
+        if (stopped) return;
+        if (type === 'status' && payload?.source === 'hook' && payload.session_id) hookSessions.add(payload.session_id);
+        else if (type === 'goal' && payload?.status === 'new') schedule();
+        else if (type === 'approval') onApproval(payload);
+      });
+      schedule();
+    },
+    async stop() {
+      if (stopped) return;
+      stopped = true;
+      unsubscribe?.();
+      unsubscribe = null;
+      clearTimeout(timer);
+      const runs = [...active.values()].map((e) => { e.run.kill(); return e.run; });
+      active.clear();
+      await Promise.allSettled(runs);
+    },
+    // Cho kiểm thử và chẩn đoán.
+    _state: () => ({ active: [...active.keys()], planPauseUntil }),
+  };
+}
