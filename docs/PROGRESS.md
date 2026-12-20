@@ -17,12 +17,13 @@ Cập nhật: 2026-12-20. Trạng thái: **MVP đã xong phần mã, 146/146 bà
 | P1 | #3, #4, #6 (#5, #7) | Agent Designer, Backend, văn phòng 3D |
 | P2 | #8 đến #17 | Integration, Orchestrator, các bản sửa sau L0 |
 | P3 | #18 đến #26 | Rà soát bảo mật F-01 đến F-14, các bản sửa sau L1, tách token, guard danh sách cho phép, tiết kiệm hạn mức |
+| P4 | #41 đến #51 | Văn phòng 3D v2 (máy dựng Hermes Virtual Office), giao việc trực tiếp, Kanban, nhật ký realtime, nhân sự, KPI, bộ nhớ agent, hạn mức Claude; rà soát bảo mật F-15 đến F-22 đã sửa hết |
 
 Kiểm thử thật trên Windows: L0 tìm ra lỗi guard cho qua nhầm (đã sửa). L1 đạt phần lớn mục (`/mnt/project-files/bao-cao-L1.md`). Lỗi chính L1 tìm ra là agent tự ghi "chờ duyệt" thay vì thử hành động; đã sửa ở #21 và #25.
 
 ## Việc kế tiếp
-1. **L2 (Windows):** chạy lại mục tiêu MVP tự nhiên, xác minh: tạo yêu cầu duyệt thật, hành động chạy đúng một lần sau khi duyệt; prompt qua stdin; `--disallowedTools` tuyệt đối chặn `data/`; agent không nạp `docs/BUILDERS.md`; bàn giữ trạng thái chờ duyệt; tắt máy chủ khi đang chạy rồi mở lại.
-2. Sửa lỗi L2 tìm ra (nếu có), rồi QA ký nghiệm thu theo mục 5 của `03-kien-truc.md`.
+1. **L6 (Windows):** nghiệm thu P4 theo `docs/04-ke-hoach-p4.md` §3, gồm đo hiệu năng 3D trên GPU thật. Brief: `/mnt/project-files/briefs/l6-brief.md`.
+2. Sửa lỗi L6 tìm ra (nếu có), rồi bàn giao.
 
 ## Kết luận cần giữ lại
 - `claude -p` bằng thuê bao trừ vào hạn mức gói: https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan
