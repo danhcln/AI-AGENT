@@ -414,3 +414,41 @@ test('/hook thật: task waiting_approval thì PostToolUse/Stop muộn không đ
   assert.notEqual(b.bus.latestStatuses().engineering.status, 'waiting_approval');
   await b.stop();
 });
+
+test('expireApproval: pending/approved -> expired, bền, phát sự kiện; trạng thái cuối thì no-op', async () => {
+  const s = setup();
+  const b = await open(s);
+  const events = [];
+  b.bus.subscribe((e) => e.type === 'approval' && events.push(e.payload.status));
+  const mk = (cmd) => b.store.createApproval({ agent_id: 'ceo', session_id: 's1', tool_name: 'Bash', tool_input: { command: cmd } });
+  const p = mk('a');
+  const ap = mk('b');
+  b.store.decideApproval(ap.id, 'approve');
+  const rj = mk('c');
+  b.store.decideApproval(rj.id, 'reject');
+  const cs = mk('d');
+  b.store.decideApproval(cs.id, 'approve');
+  b.store.consumeApproval({ session_id: 's1', fingerprint: cs.action.fingerprint });
+  events.length = 0;
+  assert.equal(b.store.expireApproval(p.id).status, 'expired');
+  assert.equal(b.store.expireApproval(ap.id).status, 'expired');
+  assert.deepEqual(events, ['expired', 'expired']);
+  // đã ở trạng thái cuối: không đổi, không phát sự kiện
+  assert.equal(b.store.expireApproval(p.id).status, 'expired');
+  assert.equal(b.store.expireApproval(rj.id).status, 'rejected');
+  const used = b.store.expireApproval(cs.id);
+  assert.equal(used.status, 'consumed');
+  assert.ok(used.consumed_at);
+  assert.equal(events.length, 2);
+  assert.throws(() => b.store.expireApproval('A-20000101-999'), /Không có/);
+  // approval đã hết hạn không dùng được, kể cả đã duyệt trước đó
+  assert.equal(b.store.consumeApproval({ session_id: 's1', fingerprint: ap.action.fingerprint }), null);
+  assert.throws(() => b.store.decideApproval(p.id, 'approve'), /đã ở trạng thái expired/);
+  // bền qua khởi động lại
+  await b.stop();
+  const b2 = await open(s);
+  assert.equal(b2.store.getApproval(p.id).status, 'expired');
+  assert.equal(b2.store.getApproval(ap.id).status, 'expired');
+  // sau khi hết hạn, cùng hành động tạo Approval mới (không dùng lại cái cũ)
+  assert.notEqual(b2.store.createApproval({ agent_id: 'ceo', session_id: 's1', tool_name: 'Bash', tool_input: { command: 'a' } }).id, p.id);
+});

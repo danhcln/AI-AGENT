@@ -190,6 +190,15 @@ export function createStore({ dataDir, root, bus }) {
       emit('approval', copy(a));
       return copy(a);
     },
+    // pending|approved -> expired. Đã consumed/rejected/expired thì không làm gì (trả bản hiện tại, không phát sự kiện).
+    expireApproval(id) {
+      const a = find(approvals, id, 'phê duyệt');
+      if (a.status !== 'pending' && a.status !== 'approved') return copy(a);
+      a.status = 'expired';
+      save('approvals.json', approvals);
+      emit('approval', copy(a));
+      return copy(a);
+    },
     // Đồng bộ và chạy trong một tiến trình, nên "tìm rồi đổi trạng thái" là nguyên tử.
     // F-09: chỉ khớp khi hai bên cùng có session_id khác rỗng và bằng nhau.
     consumeApproval({ session_id = null, fingerprint: fp }) {
