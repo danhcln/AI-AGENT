@@ -49,7 +49,7 @@ bus.subscribe(fn)            // fn({ type, payload, ts }) ; trả về hàm hủ
 `status` mang AgentStatusEvent và được backend kiểm schema trước khi phát. Backend giữ trạng thái mới nhất của mỗi agent để gửi lại cho trình duyệt mới kết nối.
 
 ### 1.3. HTTP (chỉ `127.0.0.1`)
-Xác thực: header `Authorization: Bearer <token>` hoặc tham số `?token=` (cho EventSource). **Phân quyền theo token:** `agentToken` chỉ được gọi `POST /hook` và `POST /api/guard/check` (mọi route khác trả 403). Token Chủ tịch được gọi mọi route, gồm cả hai route trên. Thân JSON phải là object thường, nếu không trả 400. Tệp tĩnh có thêm header `Referrer-Policy: no-referrer` và `Content-Security-Policy: default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; object-src 'none'; frame-ancestors 'none'`. Từ chối nếu `Host` không phải `127.0.0.1:<port>` / `localhost:<port>`, hoặc có `Origin` khác chính máy chủ.
+Xác thực: header `Authorization: Bearer <token>` hoặc tham số `?token=` (cho EventSource). **Phân quyền theo token:** `agentToken` chỉ được gọi `POST /hook` và `POST /api/guard/check` (mọi route khác trả 403). Token Chủ tịch được gọi mọi route, gồm cả hai route trên. Thân JSON phải là object thường, nếu không trả 400. Tệp tĩnh có thêm header `Referrer-Policy: no-referrer` và `Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; object-src 'none'; frame-ancestors 'none'`. Từ chối nếu `Host` không phải `127.0.0.1:<port>` / `localhost:<port>`, hoặc có `Origin` khác chính máy chủ.
 
 | Route | Token | Mô tả |
 |---|---|---|
