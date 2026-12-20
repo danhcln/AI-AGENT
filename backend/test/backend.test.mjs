@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { request } from 'node:http';
 import { createBackend } from '../index.mjs';
 import { fingerprint } from '../../contracts/index.mjs';
+import { mapHook as realMapHook } from '../../integration/hook-mapper.mjs';
 
 function setup() {
   const base = mkdtempSync(join(tmpdir(), 'backend-test-'));
@@ -387,4 +388,25 @@ test('chỉ nghe 127.0.0.1', async () => {
   await assert.rejects(() => createBackend({ root: s.root, dataDir: s.dataDir, officeDir: s.officeDir, host: '0.0.0.0', port: 0 }), /127\.0\.0\.1/);
   assert.ok(existsSync(s.base));
   rmSync(s.base, { recursive: true, force: true });
+});
+
+test('/hook thật: task waiting_approval thì PostToolUse/Stop muộn không đổi trạng thái bàn', async () => {
+  const b = await open(setup(), { mapHook: realMapHook });
+  await b.start();
+  const g = b.store.createGoal('Mục tiêu');
+  const t = b.store.createTask({ goal_id: g.id, title: 'Đẩy mã', department: 'engineering', agent: 'engineering', done_when: 'xong' });
+  b.store.registerSession('s-wait', { agent_id: 'engineering', department: 'engineering', task_id: t.id });
+  const ev = (status) => ({ v: 1, ts: new Date().toISOString(), agent_id: 'engineering', department: 'engineering', status, task_id: t.id, session_id: 's-wait', source: 'orchestrator' });
+  b.store.updateTask(t.id, { status: 'waiting_approval' });
+  b.bus.publish('status', ev('waiting_approval'));
+  for (const hook_event_name of ['PostToolUse', 'PreToolUse', 'Stop']) {
+    const r = await http(b, { method: 'POST', path: '/hook', body: { hook_event_name, session_id: 's-wait', tool_name: 'Bash', tool_input: { command: 'ls' }, cwd: '/x' } });
+    assert.equal(r.status, 200);
+    assert.equal(b.bus.latestStatuses().engineering.status, 'waiting_approval', hook_event_name);
+  }
+  // Đối chứng: hết chờ duyệt thì hook đổi được trạng thái
+  b.store.updateTask(t.id, { status: 'running' });
+  await http(b, { method: 'POST', path: '/hook', body: { hook_event_name: 'PostToolUse', session_id: 's-wait', tool_name: 'Bash', tool_input: { command: 'ls' } } });
+  assert.notEqual(b.bus.latestStatuses().engineering.status, 'waiting_approval');
+  await b.stop();
 });
