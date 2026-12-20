@@ -32,6 +32,7 @@ export async function createBackend({ root, dataDir, officeDir, host, port, demo
 | `getApproval(id)`, `listApprovals({ status? })` | Approval / Approval[] | |
 | `decideApproval(id, 'approve' \| 'reject', by)` | Approval | chỉ từ `pending`; phát `approval` |
 | `consumeApproval({ session_id, fingerprint })` | Approval \| null | tìm `approved` khớp fingerprint (và session nếu có), đổi sang `consumed`, nguyên tử |
+| `expireApproval(id)` | Approval | chỉ từ `pending` hoặc `approved` sang `expired` (phê duyệt thừa khi việc kết thúc); phát `approval` |
 | `registerSession(session_id, { agent_id, department, task_id })` | void | orchestrator gọi trước khi spawn |
 | `lookupSession(session_id)` | `{ agent_id, department, task_id }` \| null | |
 | `getMemory(agent_id)` | string | ghi chú tích lũy của agent, tối đa 8 KB (cắt phần cũ) |
