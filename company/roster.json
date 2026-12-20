@@ -1,0 +1,85 @@
+{
+  "company": "AI Solutions",
+  "agents": [
+    {
+      "agent_id": "ceo",
+      "department": "executive",
+      "display_name": "Ban điều hành",
+      "title": "Giám đốc điều hành",
+      "color": "#3366cc",
+      "desk": 0
+    },
+    {
+      "agent_id": "sales",
+      "department": "sales",
+      "display_name": "Kinh doanh",
+      "title": "Trưởng phòng kinh doanh",
+      "color": "#2e9e5b",
+      "desk": 1
+    },
+    {
+      "agent_id": "marketing",
+      "department": "marketing",
+      "display_name": "Marketing",
+      "title": "Trưởng phòng marketing",
+      "color": "#e0762a",
+      "desk": 2
+    },
+    {
+      "agent_id": "solutions",
+      "department": "solutions",
+      "display_name": "Giải pháp AI",
+      "title": "Kiến trúc sư giải pháp",
+      "color": "#7a4fd0",
+      "desk": 3
+    },
+    {
+      "agent_id": "engineering",
+      "department": "engineering",
+      "display_name": "Kỹ thuật",
+      "title": "Giám đốc kỹ thuật",
+      "color": "#1a8fa8",
+      "desk": 4
+    },
+    {
+      "agent_id": "rnd",
+      "department": "rnd",
+      "display_name": "Nghiên cứu và phát triển",
+      "title": "Trưởng nhóm R&D",
+      "color": "#c23b6e",
+      "desk": 5
+    },
+    {
+      "agent_id": "qa",
+      "department": "qa",
+      "display_name": "QA và Bảo mật",
+      "title": "Trưởng QA và bảo mật",
+      "color": "#d4382c",
+      "desk": 6
+    },
+    {
+      "agent_id": "customer-success",
+      "department": "customer-success",
+      "display_name": "Chăm sóc khách hàng",
+      "title": "Trưởng chăm sóc khách hàng",
+      "color": "#2f7fd1",
+      "desk": 7
+    },
+    {
+      "agent_id": "finance",
+      "department": "finance",
+      "display_name": "Tài chính",
+      "title": "Giám đốc tài chính",
+      "color": "#b8962e",
+      "desk": 8
+    },
+    {
+      "agent_id": "hr",
+      "department": "hr",
+      "display_name": "Nhân sự",
+      "title": "Trưởng phòng nhân sự",
+      "color": "#8a5a44",
+      "desk": 9
+    }
+  ]
+}

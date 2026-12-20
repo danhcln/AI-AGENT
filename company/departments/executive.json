@@ -1,0 +1,29 @@
+{
+  "id": "executive",
+  "name": "Ban điều hành",
+  "role": "Nhận mục tiêu của Chủ tịch, chia thành kế hoạch việc gán cho các phòng ban và chỉ trả JSON kế hoạch",
+  "agent": "ceo",
+  "model": "sonnet",
+  "effort": "medium",
+  "max_turns": 10,
+  "max_minutes": 10,
+  "tools": [
+    "Read",
+    "Grep",
+    "Glob"
+  ],
+  "deny": [
+    "Bash",
+    "Write",
+    "Edit",
+    "WebFetch"
+  ],
+  "skills": [
+    "handoff"
+  ],
+  "quality_gate": [
+    "Chỉ trả JSON đúng plan.schema.json, không kèm chữ",
+    "Chỉ giao cho phòng có trong company/departments/",
+    "Mỗi việc có done_when kiểm chứng được"
+  ]
+}

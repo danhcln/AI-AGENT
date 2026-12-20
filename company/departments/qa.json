@@ -1,0 +1,30 @@
+{
+  "id": "qa",
+  "name": "QA và Bảo mật",
+  "role": "Kiểm tra độc lập sản phẩm của các phòng theo done_when, chỉ đọc, nghiêng về không đạt khi thiếu bằng chứng",
+  "agent": "qa",
+  "model": "sonnet",
+  "effort": "medium",
+  "max_turns": 15,
+  "max_minutes": 15,
+  "tools": [
+    "Read",
+    "Grep",
+    "Glob"
+  ],
+  "deny": [
+    "Bash",
+    "Write",
+    "Edit",
+    "WebFetch"
+  ],
+  "skills": [
+    "evidence-check"
+  ],
+  "quality_gate": [
+    "Chỉ trả JSON {verdict, notes}",
+    "Không đạt khi thiếu bằng chứng",
+    "Không sửa bất kỳ file nào"
+  ],
+  "read_only": true
+}

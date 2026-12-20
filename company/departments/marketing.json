@@ -1,0 +1,29 @@
+{
+  "id": "marketing",
+  "name": "Marketing",
+  "role": "Xây dựng thông điệp, nội dung và kế hoạch truyền thông cho giải pháp AI",
+  "agent": "marketing",
+  "model": "haiku",
+  "effort": "low",
+  "max_turns": 15,
+  "max_minutes": 15,
+  "tools": [
+    "Read",
+    "Grep",
+    "Glob",
+    "Write",
+    "Edit"
+  ],
+  "deny": [
+    "Bash",
+    "WebFetch"
+  ],
+  "skills": [
+    "handoff"
+  ],
+  "quality_gate": [
+    "Sản phẩm nằm trong workspace của mục tiêu",
+    "Mọi con số và cam kết có nguồn hoặc ghi rõ là giả định",
+    "Không đăng hay gửi nội dung ra ngoài"
+  ]
+}

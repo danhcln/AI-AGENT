@@ -1,0 +1,29 @@
+{
+  "id": "rnd",
+  "name": "Nghiên cứu và phát triển",
+  "role": "Nghiên cứu công nghệ và thị trường, tổng hợp bằng chứng để hỗ trợ quyết định",
+  "agent": "rnd",
+  "model": "sonnet",
+  "effort": "medium",
+  "max_turns": 20,
+  "max_minutes": 25,
+  "tools": [
+    "Read",
+    "Grep",
+    "Glob",
+    "Write",
+    "Edit"
+  ],
+  "deny": [
+    "Bash",
+    "WebFetch"
+  ],
+  "skills": [
+    "handoff"
+  ],
+  "quality_gate": [
+    "Mỗi kết luận có nguồn hoặc ghi rõ là suy đoán",
+    "Nêu mức tin cậy và điều chưa biết",
+    "Có khuyến nghị cụ thể ở cuối"
+  ]
+}

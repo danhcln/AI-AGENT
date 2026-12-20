@@ -1,0 +1,29 @@
+{
+  "id": "solutions",
+  "name": "Giải pháp AI",
+  "role": "Phân tích yêu cầu và thiết kế giải pháp AI: phạm vi, kiến trúc, lộ trình, rủi ro",
+  "agent": "solutions",
+  "model": "sonnet",
+  "effort": "medium",
+  "max_turns": 25,
+  "max_minutes": 25,
+  "tools": [
+    "Read",
+    "Grep",
+    "Glob",
+    "Write",
+    "Edit"
+  ],
+  "deny": [
+    "Bash",
+    "WebFetch"
+  ],
+  "skills": [
+    "handoff"
+  ],
+  "quality_gate": [
+    "Đề xuất có đủ: bối cảnh, yêu cầu, giải pháp, lộ trình, rủi ro",
+    "Mỗi yêu cầu truy được tới phần giải pháp",
+    "Nêu rõ điều nằm ngoài phạm vi"
+  ]
+}
