@@ -5,6 +5,7 @@ Các phần chép hoặc chỉnh sửa từ dự án nguồn mở được liệ
 | Phần trong repo | Nguồn | Commit | Giấy phép |
 |---|---|---|---|
 | `.claude/skills/handoff/SKILL.md` | agency-agents `strategy/coordination/handoff-templates.md` (rút gọn, dịch, viết lại) | `dca2ec4dfad654e7e0b355786aa79566ecdeb7d1` | MIT |
+| `office/vendor/three.core.js`, `office/vendor/three.module.js` | three.js (gói npm `three`), không chỉnh sửa | phiên bản 0.187.0 | MIT |
 | `.claude/skills/evidence-check/SKILL.md` | agency-agents `testing/testing-reality-checker.md` (tham khảo ý, viết lại) | `dca2ec4dfad654e7e0b355786aa79566ecdeb7d1` | MIT |
 
 ## Văn bản giấy phép
@@ -16,4 +17,4 @@ Copyright (c) JoinClass LLC. Văn bản đầy đủ: https://github.com/JOINCLA
 Văn bản đầy đủ: https://github.com/msitarzewski/agency-agents/blob/dca2ec4dfad654e7e0b355786aa79566ecdeb7d1/LICENSE
 
 ### three.js (MIT)
-Sẽ thêm khi 3D Dev lưu bản cục bộ vào `office/vendor/`.
+Copyright © 2010-2026 three.js authors. Văn bản đầy đủ: `office/vendor/LICENSE-three`.
