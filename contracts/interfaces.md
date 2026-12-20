@@ -12,9 +12,10 @@ Quy ước chung:
 
 ```js
 export async function createBackend({ root, dataDir, officeDir, host, port, demo, mapHook })
-  // -> { store, bus, token, port, start(), stop() }
+  // -> { store, bus, token, agentToken, port, start(), stop() }
 ```
-- `token`: chuỗi ngẫu nhiên 32 byte hex, tạo lần đầu và lưu `data/token` (giữ qua các lần chạy).
+- `token` (**token Chủ tịch**): chuỗi ngẫu nhiên 32 byte hex, tạo lần đầu và lưu `data/token` (giữ qua các lần chạy). Chỉ trình duyệt của Chủ tịch dùng.
+- `agentToken` (**token agent**, quyết định 2026-12-20 sau F-02): ngẫu nhiên 32 byte hex mỗi lần khởi động, chỉ giữ trong bộ nhớ, không ghi đĩa, không in ra. Orchestrator đưa vào `COMPANY_TOKEN` của tiến trình con. Agent không bao giờ được thấy token Chủ tịch.
 - `demo: true`: phát sự kiện giả định kỳ để xem văn phòng, không cần orchestrator.
 - `mapHook`: hàm của Integration (mục 3), có thể là `null`.
 
@@ -48,7 +49,7 @@ bus.subscribe(fn)            // fn({ type, payload, ts }) ; trả về hàm hủ
 `status` mang AgentStatusEvent và được backend kiểm schema trước khi phát. Backend giữ trạng thái mới nhất của mỗi agent để gửi lại cho trình duyệt mới kết nối.
 
 ### 1.3. HTTP (chỉ `127.0.0.1`)
-Xác thực: header `Authorization: Bearer <token>` hoặc tham số `?token=` (cho EventSource). Từ chối nếu `Host` không phải `127.0.0.1:<port>` / `localhost:<port>`, hoặc có `Origin` khác chính máy chủ.
+Xác thực: header `Authorization: Bearer <token>` hoặc tham số `?token=` (cho EventSource). **Phân quyền theo token:** `agentToken` chỉ được gọi `POST /hook` và `POST /api/guard/check` (mọi route khác trả 403). Token Chủ tịch được gọi mọi route, gồm cả hai route trên. Thân JSON phải là object thường, nếu không trả 400. Tệp tĩnh có thêm header `Referrer-Policy: no-referrer` và `Content-Security-Policy: default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; object-src 'none'; frame-ancestors 'none'`. Từ chối nếu `Host` không phải `127.0.0.1:<port>` / `localhost:<port>`, hoặc có `Origin` khác chính máy chủ.
 
 | Route | Token | Mô tả |
 |---|---|---|
@@ -68,6 +69,7 @@ Xác thực: header `Authorization: Bearer <token>` hoặc tham số `?token=` (
 
 ```js
 export function createOrchestrator({ root, store, bus, token, port, config })
+  // token ở đây là agentToken của backend (app.mjs truyền), KHÔNG phải token Chủ tịch
   // -> { start(), stop() }
 ```
 - Nghe `bus` sự kiện `goal` (status `new`) và `approval` (đổi sang `approved`/`rejected`).
@@ -79,6 +81,7 @@ export function createOrchestrator({ root, store, bus, token, port, config })
 - **Môi trường của tiến trình con:** xóa mọi biến bắt đầu bằng `CLAUDE` hoặc `ANTHROPIC` (trừ những biến orchestrator tự đặt có tiền tố `COMPANY_`), để không lộ phiên cha hay vô tình dùng API key.
 - **Đường dẫn sản phẩm:** prompt ghi đường dẫn tuyệt đối của workspace và của sản phẩm việc phụ thuộc.
 - **Hạn mức:** stream-json có dòng `{"type":"rate_limit_event","rate_limit_info":{"status","resetsAt","rateLimitType"}}`; `resetsAt` là giây Unix. Coi `status` khác `"allowed"` là bị giới hạn, dùng `resetsAt` cho `resume_at`. Giá trị khi bị giới hạn chưa thấy thực tế: giữ thêm nhận biết theo chuỗi lỗi.
+- **Dấu vết guard** (F-08): mỗi lần chạy, guard (Integration) tạo file rỗng `data/guard-seen/<session_id>` nếu chưa có (đồng bộ, không gọi mạng). Lượt chạy có dùng công cụ (backend nhận `PostToolUse` của session đó) mà không có file này thì task `failed` với lỗi "guard không chạy".
 - **Phát hiện guard không chạy:** lượt chạy kết thúc mà backend không nhận sự kiện hook nào của `session_id` đó thì task `failed` với lỗi "hook không chạy, dừng để an toàn" (không bao giờ coi là thành công).
 - Hết `max_minutes`: Windows `taskkill /PID <pid> /T /F`, nơi khác `kill` nhóm tiến trình.
 - Phát `status` với `source: "orchestrator"` khi giao việc (`link.kind = "handoff"`), khi QA, khi lỗi, khi `rate_limited`.

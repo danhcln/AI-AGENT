@@ -33,12 +33,15 @@ const backend = await backendMod.createBackend({
 await backend.start();
 
 let orchestrator = null;
-if (orchestratorMod) {
+if (orchestratorMod && !backend.agentToken) {
+  console.error('Backend chưa có agentToken (F-02): không chạy orchestrator để agent không nhận token Chủ tịch.');
+} else if (orchestratorMod) {
   orchestrator = orchestratorMod.createOrchestrator({
     root,
     store: backend.store,
     bus: backend.bus,
-    token: backend.token,
+    // Agent chỉ nhận token agent (F-02). Backend cũ chưa có agentToken thì dừng hẳn, không dùng token Chủ tịch.
+    token: backend.agentToken,
     port: backend.port,
   });
   await orchestrator.start();
