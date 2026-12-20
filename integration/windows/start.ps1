@@ -1,4 +1,4 @@
-# Khởi động Công ty AI trên Windows 11. Chạy: powershell -ExecutionPolicy Bypass -File integration\windows\start.ps1
+﻿# Khởi động Công ty AI trên Windows 11. Chạy: powershell -ExecutionPolicy Bypass -File integration\windows\start.ps1
 # Chỉ dùng thuê bao Claude Code: không API key, không --bare, không --dangerously-skip-permissions.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
