@@ -92,22 +92,32 @@ export function createOrchestrator({ root, store, bus, token, port, config })
 
 ### 3.1. `integration/hook-mapper.mjs`
 ```js
-export function mapHook(payload, { lookupSession }) // -> AgentStatusEvent[]
+export function mapHook(payload, { lookupSession, getTask }) // -> AgentStatusEvent[]
 ```
-Hàm thuần, không I/O. Dùng `payload.session_id` → `lookupSession` để biết agent và task; nếu không có thì dùng `payload.agent_type`; vẫn không có thì `agent_id: "ceo"`. Ánh xạ các sự kiện `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PermissionRequest`, `PermissionDenied`, `SubagentStart`, `SubagentStop`, `Stop`, `StopFailure` sang 9 trạng thái. Theo dõi bằng `agent_id`, không theo phòng (sửa điểm yếu #6).
+Hàm thuần, không I/O. Dùng `payload.session_id` → `lookupSession` để biết agent và task; nếu không có thì dùng `payload.agent_type`; vẫn không có thì `agent_id: "ceo"`. Ánh xạ các sự kiện `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PermissionRequest`, `PermissionDenied`, `SubagentStart`, `SubagentStop`, `Stop`, `StopFailure` sang 9 trạng thái. Theo dõi bằng `agent_id`, không theo phòng (sửa điểm yếu #6). Task của session đang `waiting_approval` (tra bằng `getTask`) thì bỏ qua `PreToolUse`, `PostToolUse`, `Stop` để bàn giữ trạng thái chờ duyệt. Backend phải truyền `getTask: store.getTask` vào ctx.
 
-### 3.2. `integration/guard.mjs` (hook `PreToolUse` kiểu `command`)
-- Đọc payload hook từ stdin. Hành động **không** thuộc danh sách rủi ro (`integration/risky-actions.json`) thì cho qua ngay, không gọi mạng.
-- Hành động rủi ro: `POST /api/guard/check` với `COMPANY_TOKEN`. Backend: nếu `consumeApproval` khớp thì `allow`; nếu không thì `createApproval` và `deny` kèm lý do "Đang chờ Chủ tịch duyệt (A-…)".
-- Máy chủ không trả lời, lỗi, hết 3 giây, thiếu token: **chặn** (fail closed).
-- Chặn luôn, không cần hỏi: ghi vào `data/`, `.claude/`, `company/`, `integration/` và mọi đường dẫn ngoài thư mục gốc dự án.
-- Khi có `COMPANY_TASK_ID` (agent của công ty): chỉ được ghi trong `cwd` của lượt chạy (`workspace/<goal_id>/`); ghi vào mã nguồn (`backend/`, `orchestrator/`, `office/`, `docs/`…) hay workspace của mục tiêu khác đều bị chặn.
-- Trả kết quả theo định dạng hook của Claude Code: JSON `hookSpecificOutput.permissionDecision = "deny"` kèm `permissionDecisionReason`.
+### 3.2. `integration/guard.mjs` (hook `PreToolUse` kiểu `command`, thiết kế danh sách cho phép từ #22)
+Đọc payload hook từ stdin. Quy tắc nằm trong `integration/risky-actions.json`. Kết quả là `pass` (cho qua, không in gì), `block` (chặn luôn), hoặc `ask` (hỏi `POST /api/guard/check`: khớp phê duyệt đã duyệt thì `allow` và tiêu phê duyệt; không thì tạo Approval và `deny` "Đang chờ Chủ tịch duyệt (A-…)").
+
+**Mọi phiên có `COMPANY_TOKEN`:**
+- Ghi ngoài `workspace/` của thư mục gốc dự án: `block`. Đoạn đường dẫn kết thúc bằng dấu chấm hoặc dấu cách: `block`.
+- Đích Write/Edit được giải liên kết (`realpathSync.native` của thư mục cha gần nhất đang tồn tại) trước khi so vùng.
+- Lần đầu chạy trong mỗi phiên: tạo `data/guard-seen/<session_id>`.
+- Máy chủ không trả lời, lỗi, hết 3 giây: `block` (fail closed).
+
+**Thêm khi có `COMPANY_TASK_ID` (agent làm việc, kể cả `plan:<goal_id>` của CEO):**
+- Chỉ được ghi trong `cwd` của lượt chạy (`workspace/<goal_id>/`).
+- Lệnh shell: mỗi đoạn (tách theo `&&`, `||`, `;`, `|`, `&`, xuống dòng) phải khớp `scoped_allow` (test, chạy file trong workspace, `npm test|ci|run`, `git status|diff|add|commit|log|init`, `ls`, `cat`, `mkdir`, `echo`…), nếu không thì `ask`. Luôn `block`: đổi thư mục (`cd`, `pushd`, `Set-Location`…), mã nội tuyến (`node -e`, `python -c`, `powershell -c`, `bash -c`, `cmd /c`…), tạo liên kết. Token đường dẫn có `~`, `$`, `%`, `$env:`, `${` coi là ngoài workspace. Kiểm đường dẫn với mọi lệnh.
+- Các mẫu rủi ro trong `shell_patterns` (git push, xóa hàng loạt, publish, gửi dữ liệu mạng…) và công cụ `mcp__*` có từ send/post/publish/create/delete: `ask`.
+- Đọc (Read/Grep/Glob) ngoài thư mục gốc dự án hoặc trong `data/`: `block`. Công cụ `Agent`, `Task`: `block`.
+
+Phiên không có `COMPANY_TOKEN` (Chủ tịch dùng Claude Code tương tác): guard không can thiệp.
+Trả kết quả theo định dạng hook của Claude Code: JSON `hookSpecificOutput.permissionDecision` (`allow`/`deny`) kèm `permissionDecisionReason`.
 
 ### 3.3. `.claude/settings.json`
 Do Integration tạo: hook `http` gửi `POST /hook` (header `Authorization: Bearer $COMPANY_TOKEN`), hook `command` cho `PreToolUse`:
 `[ -z "$COMPANY_TOKEN" ] && exit 0; node "$COMPANY_ROOT/integration/guard.mjs" || exit 2`
-nghĩa là: phiên tương tác (không có `COMPANY_TOKEN`) không bị can thiệp; có token mà thiếu `COMPANY_ROOT` thì bị chặn; agent của công ty mà guard không chạy được (không tìm thấy file, node lỗi) thì **chặn** (exit 2). Không dùng `$CLAUDE_PROJECT_DIR` (L0: trỏ vào workspace, gây cho qua nhầm). `permissions.deny` chỉ cho `data/**` và phải dùng mẫu chạy đúng khi settings được nạp bằng `--settings` (L1 xác minh mẫu tương đối). Không chặn `.claude/**` để Chủ tịch và các thread xây dựng vẫn sửa được agent, skill; agent của công ty đã bị guard chặn ghi vào `.claude/`.
+nghĩa là: phiên tương tác (không có `COMPANY_TOKEN`) không bị can thiệp; có token mà thiếu `COMPANY_ROOT` thì bị chặn; agent của công ty mà guard không chạy được (không tìm thấy file, node lỗi) thì **chặn** (exit 2). Không dùng `$CLAUDE_PROJECT_DIR` (L0: trỏ vào workspace, gây cho qua nhầm). Không có `permissions.deny` trong file (L1: mẫu tương đối không có hiệu lực khi nạp bằng `--settings`). Orchestrator truyền bản tuyệt đối qua `--disallowedTools`: `Write(//<root posix, ví dụ //e/AI_AGENT>/data/**)`, `Edit(...)`, `Read(...)`, cùng `Agent`, `Task` (L1: dạng `//e/<path>/...` có hiệu lực). Không chặn `.claude/**` để Chủ tịch và các thread xây dựng vẫn sửa được agent, skill; agent của công ty đã bị guard chặn ghi vào `.claude/`.
 
 Cổng: cố định 4317 cho MVP. Đổi cổng thì phải đổi cả `COMPANY_PORT` và URL trong `.claude/settings.json`.
 
