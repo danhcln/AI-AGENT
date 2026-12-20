@@ -74,7 +74,9 @@ export function createOrchestrator({ root, store, bus, token, port, config })
 - `config` mặc định: `{ maxParallel: 1, claudeBin: process.env.CLAUDE_BIN || 'claude', ceoAgent: 'ceo', qaAgent: 'qa' }`.
 - Chạy mỗi việc:
   `claude -p <prompt> --agent <dept.agent> --model <dept.model> --max-turns <dept.max_turns> --output-format stream-json --verbose --session-id <uuid> --allowedTools <dept.tools> --disallowedTools <dept.deny>`
-  với `cwd = workspace/<goal_id>/`, biến môi trường thêm `COMPANY_TOKEN`, `COMPANY_PORT`, `COMPANY_TASK_ID`. Không bao giờ dùng `--bare` hay `--dangerously-skip-permissions`. Cờ chính xác được xác minh ở L0.
+  với `cwd = workspace/<goal_id>/`, biến môi trường thêm `COMPANY_TOKEN`, `COMPANY_PORT`, `COMPANY_TASK_ID`, `COMPANY_ROOT` (thư mục gốc dự án). Không bao giờ dùng `--bare` hay `--dangerously-skip-permissions`. Cờ chính xác được xác minh ở L0.
+- **Nạp settings đúng một lần** (quyết định 2026-12-20): thêm `--setting-sources user --settings <COMPANY_ROOT>/.claude/settings.json`, để hook và guard chạy dù `cwd` là thư mục con, và không bị nạp hai lần. Đặt sau cờ cấu hình `config.settingsMode` (`"explicit"` mặc định, `"inherit"` để thử), L1 xác minh.
+- **Phát hiện guard không chạy:** lượt chạy kết thúc mà backend không nhận sự kiện hook nào của `session_id` đó thì task `failed` với lỗi "hook không chạy, dừng để an toàn" (không bao giờ coi là thành công).
 - Hết `max_minutes`: Windows `taskkill /PID <pid> /T /F`, nơi khác `kill` nhóm tiến trình.
 - Phát `status` với `source: "orchestrator"` khi giao việc (`link.kind = "handoff"`), khi QA, khi lỗi, khi `rate_limited`.
 - Khi khởi động lại: việc `running` được đưa về `queued` (chưa có kết quả thì chạy lại).
@@ -93,10 +95,13 @@ Hàm thuần, không I/O. Dùng `payload.session_id` → `lookupSession` để b
 - Hành động rủi ro: `POST /api/guard/check` với `COMPANY_TOKEN`. Backend: nếu `consumeApproval` khớp thì `allow`; nếu không thì `createApproval` và `deny` kèm lý do "Đang chờ Chủ tịch duyệt (A-…)".
 - Máy chủ không trả lời, lỗi, hết 3 giây, thiếu token: **chặn** (fail closed).
 - Chặn luôn, không cần hỏi: ghi vào `data/`, `.claude/`, `company/`, `integration/` và mọi đường dẫn ngoài thư mục gốc dự án.
+- Khi có `COMPANY_TASK_ID` (agent của công ty): chỉ được ghi trong `cwd` của lượt chạy (`workspace/<goal_id>/`); ghi vào mã nguồn (`backend/`, `orchestrator/`, `office/`, `docs/`…) hay workspace của mục tiêu khác đều bị chặn.
 - Trả kết quả theo định dạng hook của Claude Code: JSON `hookSpecificOutput.permissionDecision = "deny"` kèm `permissionDecisionReason`.
 
 ### 3.3. `.claude/settings.json`
-Do Integration tạo: hook `http` gửi `POST /hook` (header `Authorization: Bearer $COMPANY_TOKEN`), hook `command` chạy `node integration/guard.mjs` cho `PreToolUse`, danh sách `permissions.deny` cho `data/**`, `.claude/**`.
+Do Integration tạo: hook `http` gửi `POST /hook` (header `Authorization: Bearer $COMPANY_TOKEN`), hook `command` chạy `node "${COMPANY_ROOT:-$CLAUDE_PROJECT_DIR}/integration/guard.mjs"` cho `PreToolUse`. `permissions.deny` chỉ cho `data/**` (quyết định 2026-12-20): không chặn `.claude/**` để Chủ tịch và các thread xây dựng vẫn sửa được agent, skill; agent của công ty đã bị guard chặn ghi vào `.claude/`.
+
+Cổng: cố định 4317 cho MVP. Đổi cổng thì phải đổi cả `COMPANY_PORT` và URL trong `.claude/settings.json`.
 
 ## 4. Agent Designer (`company/`, `.claude/agents/`, `.claude/skills/`)
 - `company/departments/<id>.json` đúng `department.schema.json`; `company/roster.json` đúng `roster.schema.json`.
