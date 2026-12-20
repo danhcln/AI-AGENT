@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { detectRateLimit, isRateLimit, parseResetAt, DEFAULT_PAUSE_MS } from '../rate-limit.mjs';
-import { cannotFinish, extractJson, mentionsExitCode, needsCommands, unmeasurable, parseQa, validatePlan, waitsForApproval } from '../plan.mjs';
+import { cannotFinish, extractJson, mentionsExitCode, needsCommands, pushProofFile, unmeasurable, parseQa, validatePlan, waitsForApproval } from '../plan.mjs';
 import { ceoPrompt, fileList, qaPrompt, resumePrompt, workerPrompt } from '../prompts.mjs';
 import { countWords, measureFacts } from '../facts.mjs';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
@@ -243,4 +243,30 @@ test('L4: measureFacts đo phê duyệt, remote, số từ; qaPrompt đưa dữ 
   const q = qaPrompt({ task: { id: 'T', title: 't', done_when: 'd', brief: 'b' }, dept: { name: 'n', quality_gate: ['q'] }, files: ['bao-cao.md'], cwd: dir, facts });
   assert.match(q, /- Phê duyệt A-1 \(đã duyệt và ĐÃ CHẠY\)/);
   assert.match(q, /Không đi tìm trạng thái phê duyệt/);
+});
+
+test('L5 G-02: done_when không đòi lưu ls-remote/đầu ra push vào file', () => {
+  for (const x of [
+    'File remote.txt chứa kết quả git ls-remote có nhánh main',
+    'Lưu đầu ra git ls-remote origin vào push-proof.md',
+    'docs/push.log có đầu ra của lệnh git push',
+  ]) assert.ok(pushProofFile(x), x);
+  for (const x of [
+    'Nhánh main có trên remote origin',
+    'Nhánh main có trên remote (git ls-remote)',
+    'File README.md có mục ## Cài đặt; nhánh main có trên remote origin',
+    'File test-output.txt chứa đầu ra npm test',
+  ]) assert.ok(!pushProofFile(x), x);
+  const plan = JSON.stringify({ goal_summary: 'g', tasks: [{ key: 'a', title: 't', department: 'engineering', brief: 'Push mã',
+    done_when: 'File push-log.txt chứa kết quả git ls-remote có nhánh main', depends_on: [] }] });
+  const r = validatePlan(plan, ['engineering']);
+  assert.ok(r.errors?.some((e) => /ls-remote/.test(e)), JSON.stringify(r));
+  const ok = validatePlan(plan.replace('File push-log.txt chứa kết quả git ls-remote có nhánh main', 'Nhánh main có trên remote origin'), ['engineering']);
+  assert.equal(ok.errors, undefined, JSON.stringify(ok));
+});
+
+test('L5: prompt nói push một lần, không đòi lưu ls-remote vào file', () => {
+  const src = readFileSync(new URL('../prompts.mjs', import.meta.url), 'utf8');
+  assert.match(src, /push MỘT lần/);
+  assert.match(src, /KHÔNG đòi lưu kết quả git ls-remote/);
 });

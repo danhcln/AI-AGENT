@@ -43,7 +43,8 @@ export function ceoPrompt(goal, departments, { maxTasks = 8 } = {}) {
     `Tối đa ${maxTasks} việc, key chữ thường/số/gạch ngang, depends_on không tạo vòng. Không kèm lời dẫn.`,
     'KHÔNG thêm điều kiện xác nhận hay chờ duyệt vào brief/done_when (không viết "chỉ làm sau khi Chủ tịch xác nhận", "chờ duyệt"...).',
     'Việc cần hành động rủi ro (git push, gửi email...) thì giao thẳng hành động đó: hệ thống tự hỏi Chủ tịch khi người làm thực hiện.',
-    'done_when phải kiểm bằng bằng chứng QA đọc được: nội dung file, đầu ra của lệnh mà người làm lưu vào file, nhánh có trên remote (git ls-remote).',
+    'done_when phải kiểm bằng bằng chứng QA đọc được: nội dung file, đầu ra của lệnh mà người làm lưu vào file, nhánh có trên remote.',
+    'Với push, done_when chỉ ghi "nhánh X có trên remote origin". KHÔNG đòi lưu kết quả git ls-remote hay git push vào file: hệ thống tự đo remote và đưa cho QA; đòi file đó buộc người làm commit rồi push thêm lần nữa (hỏi duyệt hai lần).',
     'KHÔNG dùng mã thoát (exit code, $?) làm điều kiện: công cụ Bash không trả mã thoát khi lệnh thành công.',
     'Chỉ giao commit, push, chạy lệnh cho phòng có nhãn [CHẠY ĐƯỢC LỆNH]. Phòng khác chỉ ghi file: brief và done_when của họ không được đòi git, commit, push hay chạy lệnh.',
     `Mục tiêu nhiều mặt (ví dụ đề xuất kèm báo giá, mã kèm tài liệu) thì chia ${minTasks} đến ${maxTasks} việc cho ít nhất ${minTasks} phòng khác nhau; mục tiêu chỉ một việc cụ thể thì một việc là đủ.`,
@@ -92,7 +93,9 @@ export function workerPrompt({ task, dept, deps, memory, cwd }) {
   if (memory && memory.trim()) {
     parts.push('', 'Ghi chú tích lũy của bạn từ các việc trước:', cut(memory, 8192));
   }
-  parts.push('', 'Với lệnh quan trọng (push, triển khai, chạy kiểm thử), ghi lại đầu ra của lệnh vào một file trong thư mục làm việc để QA có bằng chứng.',
+  parts.push('', 'Với lệnh quan trọng (triển khai, chạy kiểm thử), ghi lại đầu ra của lệnh vào một file trong thư mục làm việc để QA có bằng chứng.',
+    'git push: commit hết trước, rồi push MỘT lần bằng lệnh riêng (không gộp với commit). Không commit thêm file bằng chứng rồi push lại: hệ thống tự đo remote cho QA. '
+      + 'Push bị chặn chờ duyệt thì kết thúc lượt ngay, không gửi lệnh push khác.',
     'Khi xong, trả lời ngắn: đã làm gì, file nào (đường dẫn tuyệt đối).');
   return parts.join('\n');
 }

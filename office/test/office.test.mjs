@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { STATUSES, STATUS_KEYS, statusInfo } from '../js/status.mjs';
 import { layoutDesks, deskPosition } from '../js/layout.mjs';
-import { createState, loadSnapshot, applyEvent, pendingApprovals, tasksByGoal, agentStatus, statusCounts, hasPendingApproval } from '../js/state.mjs';
+import { createState, loadSnapshot, applyEvent, pendingApprovals, tasksByGoal, agentStatus, statusCounts, hasPendingApproval, systemNotices, DAILY_BUDGET_PREFIX } from '../js/state.mjs';
 import { resolveToken, parseQuery, reconnectDelay, stripToken, TOKEN_KEY } from '../js/config.mjs';
 import { check } from '../../contracts/index.mjs';
 
@@ -119,4 +119,26 @@ test('main.js xóa token khỏi URL sau khi lưu', () => {
   const src = readFileSync(join(here, '../js/main.js'), 'utf8');
   assert.match(src, /history\.replaceState[^;]*stripToken/);
   assert.ok(src.indexOf('resolveToken(') < src.indexOf('history.replaceState'));
+});
+
+test('chạm trần lượt chạy trong ngày: hiện thông báo trên trang, gỡ khi sang ngày mới', async () => {
+  const { DAILY_BUDGET } = await import('../../orchestrator/index.mjs');
+  assert.equal(DAILY_BUDGET_PREFIX, DAILY_BUDGET, 'chuỗi phải khớp orchestrator');
+  const ev = (status, detail, agent_id = 'ceo') => ({ type: 'status', payload: {
+    v: 1, ts: '2026-12-20T10:00:00Z', agent_id, department: 'executive', status, task_id: null, session_id: null, source: 'orchestrator', detail } });
+  let st = createState();
+  assert.deepEqual(systemNotices(st), []);
+  st = applyEvent(st, ev('rate_limited', 'Hạn mức: tạm dừng đến 2026-12-20T12:00:00Z', 'engineering')).state;
+  st = applyEvent(st, ev('rate_limited', `${DAILY_BUDGET} (40/40 lượt). Việc mới chờ trong hàng đợi, tự chạy tiếp sau 0 giờ nếu máy chủ còn mở.`)).state;
+  const n = systemNotices(st);
+  assert.equal(n.length, 2);
+  assert.equal(n[0].kind, 'budget');
+  assert.match(n[0].text, /^Đã chạm trần lượt chạy hôm nay \(40\/40 lượt\)\. Việc mới chờ/);
+  assert.equal(n[1].kind, 'rate_limited');
+  st = applyEvent(st, ev('idle', 'Ngân sách lượt chạy đã làm mới cho ngày mới (0/40 lượt)')).state;
+  assert.deepEqual(systemNotices(st).map((x) => x.kind), ['rate_limited']);
+  const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'index.html'), 'utf8');
+  assert.match(html, /id="notice"/);
+  const main = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'js', 'main.js'), 'utf8');
+  assert.match(main, /systemNotices\(state\)/);
 });

@@ -16,6 +16,7 @@ export const HOOK_MISSING = 'hook không chạy, dừng để an toàn';
 export const GUARD_MISSING = 'guard không chạy';
 export const TAMPERED = 'Tệp bảo vệ bị thay đổi, cần Chủ tịch kiểm tra';
 export const DAILY_BUDGET = 'Đạt ngân sách lượt chạy trong ngày';
+export const BUDGET_RESET = 'Ngân sách lượt chạy đã làm mới cho ngày mới';
 // F-01 tầng hai: các tệp bảo vệ, so sha256 trước mỗi lượt chạy.
 export const PROTECTED_FILES = [['integration', 'guard.mjs'], ['integration', 'risky-actions.json'], ['.claude', 'settings.json']];
 const ORPHAN_MAX_AGE_MS = 3 * 60 * 60 * 1000; // pid cũ hơn thì không dừng (tránh dừng nhầm tiến trình khác dùng lại pid)
@@ -594,12 +595,19 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
       if (budgetNotifiedDay !== state.day) {
         budgetNotifiedDay = state.day;
         warn(`${DAILY_BUDGET} (${cfg.maxRunsPerDay})`);
-        emit({ ...ceoInfo(), status: 'rate_limited', detail: `${DAILY_BUDGET} (${cfg.maxRunsPerDay} lượt)` });
+        // Văn phòng hiện thông báo theo sự kiện này (L5: trước đây chỉ bàn Ban điều hành báo, khó nhận ra).
+        emit({ ...ceoInfo(), status: 'rate_limited',
+          detail: `${DAILY_BUDGET} (${state.runs}/${cfg.maxRunsPerDay} lượt). Việc mới chờ trong hàng đợi, tự chạy tiếp sau 0 giờ nếu máy chủ còn mở.` });
       }
       const midnight = new Date();
       midnight.setHours(24, 0, 5, 0);
       armTimer(midnight.getTime() - now);
       return;
+    }
+    if (budgetNotifiedDay !== null) {
+      // Sang ngày mới: báo hết trạng thái chạm trần để văn phòng gỡ thông báo.
+      budgetNotifiedDay = null;
+      emit({ ...ceoInfo(), status: 'idle', detail: `${BUDGET_RESET} (0/${cfg.maxRunsPerDay} lượt)` });
     }
 
     // 2. Hủy việc có phụ thuộc thất bại, kết thúc mục tiêu đã xong.
@@ -688,5 +696,6 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
     },
     // Cho kiểm thử và chẩn đoán.
     _state: () => ({ active: [...active.keys()], planPauseUntil, tampered, runs: state.runs }),
+    _forceNewDay: () => { state.day = ''; schedule(); }, // giả lập qua nửa đêm
   };
 }

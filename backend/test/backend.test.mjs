@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { request } from 'node:http';
 import { createBackend } from '../index.mjs';
+import { pushTarget } from '../server.mjs';
 import { fingerprint } from '../../contracts/index.mjs';
 import { mapHook as realMapHook } from '../../integration/hook-mapper.mjs';
 
@@ -134,6 +135,62 @@ test('HTTP: guard/check qua API, duyệt một lần', async () => {
   assert.equal((await http(b, { method: 'POST', path: '/api/guard/check', body: check })).json.decision, 'deny'); // đã dùng
   assert.equal((await http(b, { method: 'POST', path: '/api/guard/check', body: { tool_name: 'Bash' } })).status, 400);
   await b.stop();
+});
+
+test('L5: một việc chỉ hỏi duyệt push một lần; push khác bị trả lại mã cũ, không tạo yêu cầu mới', async () => {
+  const s = setup();
+  const b = await open(s);
+  await b.start();
+  const g = b.store.createGoal('Mục tiêu');
+  const t = b.store.createTask({ goal_id: g.id, title: 'Push', department: 'engineering', agent: 'engineering', brief: 'b', done_when: 'd' });
+  b.store.registerSession('s1', { agent_id: 'engineering', department: 'engineering', task_id: t.id });
+  b.store.registerSession('s2', { agent_id: 'engineering', department: 'engineering', task_id: t.id }); // phiên --resume
+  const call = (session_id, command) => http(b, { method: 'POST', path: '/api/guard/check',
+    body: { session_id, tool_name: 'Bash', tool_input: { command }, reason: 'push' } }).then((r) => r.json);
+  const pending = () => b.store.listApprovals({ status: 'pending' });
+
+  const first = await call('s1', 'git add -A && git commit -m x && git push origin main');
+  assert.equal(first.decision, 'deny');
+  const id = first.approval_id;
+  // Đang chờ: lệnh push khác (G-04) không tạo A mới.
+  const second = await call('s1', 'git push origin main');
+  assert.deepEqual([second.decision, second.approval_id], ['deny', id]);
+  assert.match(second.reason, /đang chờ Chủ tịch duyệt/);
+  assert.equal(pending().length, 1);
+  // Push tới đích khác (tag) là một lần push khác: vẫn hỏi riêng.
+  const tag = await call('s1', 'git push origin v1.0');
+  assert.notEqual(tag.approval_id, id);
+  b.store.decideApproval(tag.approval_id, 'reject');
+  // Lệnh không phải push vẫn hỏi duyệt riêng như cũ.
+  const rm = await call('s1', 'rm -rf build');
+  assert.notEqual(rm.approval_id, id);
+  b.store.decideApproval(rm.approval_id, 'reject');
+  // Đã duyệt, chưa chạy: push khác bị trả lại, chỉ rõ lệnh đã duyệt; đúng lệnh thì cho chạy.
+  b.store.decideApproval(id, 'approve');
+  const third = await call('s2', 'git push -u origin main');
+  assert.deepEqual([third.decision, third.approval_id], ['deny', id]);
+  assert.match(third.reason, /Chạy lại đúng lệnh đó/);
+  assert.equal(pending().length, 0);
+  const run = await call('s1', 'git add -A && git commit -m x && git push origin main');
+  assert.deepEqual([run.decision, run.approval_id], ['allow', id]);
+  // Việc khác không bị ảnh hưởng.
+  const t2 = b.store.createTask({ goal_id: g.id, title: 'Khác', department: 'engineering', agent: 'engineering', brief: 'b', done_when: 'd' });
+  b.store.registerSession('s3', { agent_id: 'engineering', department: 'engineering', task_id: t2.id });
+  b.store.registerSession('s4', { agent_id: 'engineering', department: 'engineering', task_id: t.id });
+  const p2 = await call('s4', 'git push origin feature');
+  assert.equal(p2.decision, 'deny');
+  const other = await call('s3', 'git push origin other');
+  assert.notEqual(other.approval_id, p2.approval_id);
+  assert.equal(pending().length, 2);
+  await b.stop();
+});
+
+test('pushTarget: remote mặc định origin, bỏ cờ, lấy nhánh đích', () => {
+  assert.deepEqual(pushTarget('git push'), { remote: 'origin', refs: [] });
+  assert.deepEqual(pushTarget('git add -A && git commit -m "x" && git push -u origin main'), { remote: 'origin', refs: ['main'] });
+  assert.deepEqual(pushTarget('git push origin HEAD:refs/heads/feat +dev'), { remote: 'origin', refs: ['feat', 'dev'] });
+  assert.deepEqual(pushTarget('git -C . push --tags upstream'), { remote: 'upstream', refs: [] });
+  assert.equal(pushTarget('git status'), null);
 });
 
 test('HTTP: token, Host, Origin, health, state, goals', async () => {

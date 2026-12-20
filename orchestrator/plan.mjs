@@ -51,6 +51,14 @@ export function unmeasurable(text) {
   return String(text ?? '').match(UNMEASURABLE)?.[0] ?? null;
 }
 
+// L5 (G-02): done_when đòi lưu ls-remote/đầu ra push vào file buộc commit thêm rồi push lần hai (hỏi duyệt hai lần).
+const PUSH_PROOF = /ls-remote|(?:đầu ra|kết quả|output|log)\s+(?:của\s+)?(?:lệnh\s+)?`?git\s+push/i;
+const FILE_WORD = /\bfile\b|tệp|\blưu\b|ghi vào|\.(?:txt|log|md)\b/i;
+export function pushProofFile(text) {
+  const s = String(text ?? '');
+  return PUSH_PROOF.test(s) && FILE_WORD.test(s);
+}
+
 // noShell: id các phòng không chạy được lệnh (không có Bash/PowerShell).
 export function validatePlan(text, departmentIds, { maxTasks = 8, readOnly = [], noShell = [] } = {}) {
   const { value, error } = extractJson(text);
@@ -75,6 +83,9 @@ export function validatePlan(text, departmentIds, { maxTasks = 8, readOnly = [],
     const vague = unmeasurable(t.done_when);
     if (vague) {
       errors.push(`Việc "${t.key}": done_when có tiêu chí không đo được ("${vague}"); chỉ ghi điều kiểm được bằng cách đọc file hoặc kết quả git`);
+    }
+    if (pushProofFile(t.done_when)) {
+      errors.push(`Việc "${t.key}": done_when không được đòi lưu kết quả git ls-remote hay git push vào file (phải push lại lần nữa); chỉ ghi "nhánh X có trên remote origin", hệ thống tự đo remote cho QA`);
     }
     if (mentionsExitCode(t.done_when)) {
       errors.push(`Việc "${t.key}": done_when không được dựa vào mã thoát (Bash không hiện mã thoát khi thành công); dùng bằng chứng quan sát được như nội dung file, đầu ra lệnh lưu vào file, nhánh trên remote`);
