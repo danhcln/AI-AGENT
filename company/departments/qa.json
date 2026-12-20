@@ -3,10 +3,10 @@
   "name": "QA và Bảo mật",
   "role": "Kiểm tra độc lập sản phẩm của các phòng theo done_when, chỉ đọc, nghiêng về không đạt khi thiếu bằng chứng",
   "agent": "qa",
-  "model": "sonnet",
+  "model": "haiku",
   "effort": "medium",
-  "max_turns": 15,
-  "max_minutes": 15,
+  "max_turns": 8,
+  "max_minutes": 10,
   "tools": [
     "Read",
     "Grep",
@@ -16,7 +16,10 @@
     "Bash",
     "Write",
     "Edit",
-    "WebFetch"
+    "WebFetch",
+    "Agent",
+    "Task",
+    "WebSearch"
   ],
   "skills": [
     "evidence-check"

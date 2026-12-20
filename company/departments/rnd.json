@@ -5,8 +5,8 @@
   "agent": "rnd",
   "model": "sonnet",
   "effort": "medium",
-  "max_turns": 20,
-  "max_minutes": 25,
+  "max_turns": 15,
+  "max_minutes": 20,
   "tools": [
     "Read",
     "Grep",
@@ -16,7 +16,10 @@
   ],
   "deny": [
     "Bash",
-    "WebFetch"
+    "WebFetch",
+    "Agent",
+    "Task",
+    "WebSearch"
   ],
   "skills": [
     "handoff"

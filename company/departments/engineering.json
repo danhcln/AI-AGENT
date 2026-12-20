@@ -5,7 +5,7 @@
   "agent": "engineering",
   "model": "sonnet",
   "effort": "medium",
-  "max_turns": 40,
+  "max_turns": 30,
   "max_minutes": 45,
   "tools": [
     "Read",
@@ -16,7 +16,10 @@
     "Bash"
   ],
   "deny": [
-    "WebFetch"
+    "WebFetch",
+    "Agent",
+    "Task",
+    "WebSearch"
   ],
   "skills": [
     "handoff",

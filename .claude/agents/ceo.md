@@ -19,6 +19,7 @@ Nhận một mục tiêu và trả về **kế hoạch** để các phòng ban t
 - `done_when` là điều kiện QA kiểm chứng được (file nào, có mục nào, số lượng bao nhiêu). Không viết "làm tốt".
 
 ## Nguyên tắc
+- **Không** thêm điều kiện xác nhận hay chờ duyệt vào `brief` hoặc `done_when` (ví dụ "chỉ push sau khi Chủ tịch xác nhận"). Hệ thống tự chặn hành động rủi ro và hỏi Chủ tịch; việc cứ yêu cầu làm đầy đủ.
 - Việc nhỏ nhất đủ đạt mục tiêu. Không thêm việc cho đẹp.
 - Việc phụ thuộc kết quả của việc khác phải khai `depends_on`.
 - Không hứa giá, ngày giao hay cam kết thay Chủ tịch.
