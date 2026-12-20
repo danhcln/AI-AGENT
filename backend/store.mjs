@@ -10,11 +10,14 @@ export const MEMORY_MAX_BYTES = 8 * 1024;
 export const LOG_MAX_LINES = 5000;
 const PRIORITIES = ['low', 'normal', 'high'];
 const MODELS = ['haiku', 'sonnet', 'opus'];
-const CANCELLABLE = ['queued', 'blocked', 'needs_rework', 'rate_limited', 'waiting_approval'];
+const CANCELLABLE = ['queued', 'running', 'qa_review', 'blocked', 'needs_rework', 'rate_limited', 'waiting_approval'];
 const RETRYABLE = ['failed', 'cancelled', 'needs_rework'];
 const IN_PROGRESS = ['queued', 'blocked', 'running', 'qa_review', 'waiting_approval', 'rate_limited'];
 const round1 = (n) => Math.round(n * 10) / 10;
 const AGENT_ID_RE = /^[a-z][a-z0-9-]*$/;
+const AGENT_ID_MAX = 40;
+const RESERVED_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/;
+const NO_DIRECT_DEPARTMENTS = ['qa', 'executive'];
 
 export class StoreError extends Error {
   constructor(code, message) {
@@ -251,6 +254,7 @@ export function createStore({ dataDir, root, bus }) {
       if (typeof department !== 'string' || !store.listDepartments().some((d) => d.id === department)) {
         throw invalid('department không có trong danh sách phòng ban');
       }
+      if (NO_DIRECT_DEPARTMENTS.includes(department)) throw invalid(`Không giao việc trực tiếp cho phòng ${department}`);
       const roster = store.getRoster();
       let agent = agent_id;
       if (agent === undefined || agent === null || agent === '') {
@@ -307,6 +311,7 @@ export function createStore({ dataDir, root, bus }) {
         next.status = 'queued';
         next.error = null;
         next.resume_at = null;
+        if (cur.status === 'failed' || cur.status === 'cancelled') next.qa = { verdict: null, notes: null };
       }
       validated('task', next);
       Object.assign(cur, next);
@@ -444,6 +449,8 @@ export function createStore({ dataDir, root, bus }) {
       for (const k of Object.keys(fields)) if (!ALLOWED.includes(k)) throw invalid(`Không có trường ${k}`);
       const id = fields.agent_id;
       if (typeof id !== 'string' || !AGENT_ID_RE.test(id)) throw invalid('agent_id không hợp lệ');
+      if (id.length > AGENT_ID_MAX) throw invalid(`agent_id tối đa ${AGENT_ID_MAX} ký tự`);
+      if (RESERVED_NAMES.test(id)) throw invalid(`agent_id ${id} là tên thiết bị Windows, không dùng được`);
       const roster = store.getRoster();
       const cur = roster.agents.find((a) => a.agent_id === id);
       const over = loadRosterOverride();
@@ -453,9 +460,10 @@ export function createStore({ dataDir, root, bus }) {
         rec = {};
         for (const k of ['display_name', 'title', 'color', 'desk', 'model', 'enabled']) if (k in fields) rec[k] = fields[k];
         if (!Object.keys(rec).length) throw invalid('Không có gì để sửa');
-        if ('desk' in rec) {
-          const clash = roster.agents.find((a) => a.agent_id !== id && a.desk === rec.desk && a.enabled !== false);
-          if (clash) throw conflict(`Bàn ${rec.desk} đã có ${clash.agent_id}`);
+        const resulting = { ...cur, ...rec };
+        if (resulting.enabled !== false) {
+          const clash = roster.agents.find((a) => a.agent_id !== id && a.desk === resulting.desk && a.enabled !== false);
+          if (clash) throw conflict(`Bàn ${resulting.desk} đã có ${clash.agent_id}, đổi bàn rồi thử lại`);
         }
         const prev = over.find((o) => o.agent_id === id);
         rec = { ...(prev ?? {}), ...rec, agent_id: id };

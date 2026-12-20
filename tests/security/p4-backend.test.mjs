@@ -134,7 +134,7 @@ test('§6.2: upsertAgent không ghi đè agent phòng khác, không đổi depar
   assert.equal(ok.json.agents.filter((x) => x.enabled !== false && x.desk === a.desk).length, 1);
 });
 
-test('F-18 (todo): cho đi làm lại nhân viên có bàn đã bị người khác lấy tạo hai người cùng một bàn', { todo: 'F-18 chưa sửa' }, async () => {
+test('F-18: cho đi làm lại nhân viên có bàn đã bị người khác lấy tạo hai người cùng một bàn', async () => {
   assert.equal((await call('POST', '/api/roster/agents', { agent_id: 'desk-a', department: 'sales', display_name: 'A', desk: 28 })).status, 201);
   assert.equal((await call('PATCH', '/api/roster/agents/desk-a', { enabled: false })).status, 200);
   assert.equal((await call('POST', '/api/roster/agents', { agent_id: 'desk-b', department: 'sales', display_name: 'B', desk: 28 })).status, 201);
@@ -169,7 +169,7 @@ test('§6.2: giao việc trực tiếp kiểm phòng, nhân viên, nhân viên �
   assert.equal(b.store.getGoal(t.goal_id).source, 'direct');
 });
 
-test('F-16 (todo): giao việc trực tiếp cho phòng qa hoặc executive (QA tự chấm việc của mình, CEO làm việc thay phòng ban)', { todo: 'F-16 chưa sửa' }, async () => {
+test('F-16: giao việc trực tiếp cho phòng qa hoặc executive (QA tự chấm việc của mình, CEO làm việc thay phòng ban)', async () => {
   for (const department of ['qa', 'executive']) {
     const r = await call('POST', '/api/tasks', { department, title: 'x', done_when: 'y' });
     assert.equal(r.status, 400, `${department} -> ${r.status}`);
@@ -179,7 +179,13 @@ test('F-16 (todo): giao việc trực tiếp cho phòng qa hoặc executive (QA 
 test('§6.2: PATCH /api/tasks không đổi việc running/qa_review/done trái quy tắc; chỉ nhận status, priority', async () => {
   const set = (id, status) => b.store.updateTask(id, { status });
   const patch = (id, body) => call('PATCH', `/api/tasks/${id}`, body);
-  for (const st of ['running', 'qa_review', 'done']) {
+  for (const st of ['running', 'qa_review']) { // F-19: hủy được
+    const t = await directTask({ title: `việc ${st}` });
+    set(t.id, st);
+    assert.equal((await patch(t.id, { status: 'queued' })).status, 409, `thử lại ${st}`);
+    assert.equal((await patch(t.id, { status: 'cancelled' })).status, 200, `hủy ${st}`);
+  }
+  for (const st of ['done']) {
     const t = await directTask({ title: `việc ${st}` });
     set(t.id, st);
     assert.equal((await patch(t.id, { status: 'cancelled' })).status, 409, `hủy ${st}`);
@@ -204,7 +210,7 @@ test('§6.2: PATCH /api/tasks không đổi việc running/qa_review/done trái 
   assert.equal((await patch('T-20991231-999', { status: 'cancelled' })).status, 404);
 });
 
-test('F-17 (todo): thử lại việc đã bị QA đánh trượt thì QA lần sau phải là lần chấm mới (qa.verdict được xóa)', { todo: 'F-17 chưa sửa' }, async () => {
+test('F-17: thử lại việc đã bị QA đánh trượt thì QA lần sau phải là lần chấm mới (qa.verdict được xóa)', async () => {
   const t = await directTask({ title: 'trượt QA' });
   b.store.updateTask(t.id, { status: 'failed', qa: { verdict: 'fail', notes: 'thiếu bằng chứng' } });
   const r = await call('PATCH', `/api/tasks/${t.id}`, { status: 'queued' });
@@ -217,4 +223,12 @@ test('§6.3: /api/logs, /api/kpi kiểm tham số', async () => {
   assert.equal((await call('GET', '/api/logs?limit=999999999')).status, 200);
   for (const q of ['days=0', 'days=366', 'days=-1', 'days=abc', 'days=1.5']) assert.equal((await call('GET', `/api/kpi?${q}`)).status, 400, q);
   assert.equal((await call('GET', '/api/kpi?days=7')).status, 200);
+});
+
+test('F-22: agent_id tối đa 40 ký tự và không là tên thiết bị Windows', async () => {
+  for (const id of ['con', 'nul', 'aux', 'prn', 'com1', 'lpt9', 'a'.repeat(41)]) {
+    const r = await call('POST', '/api/roster/agents', { agent_id: id, department: 'sales', display_name: 'x' });
+    assert.equal(r.status, 400, id);
+  }
+  assert.equal((await call('POST', '/api/roster/agents', { agent_id: 'a'.repeat(40), department: 'sales', display_name: 'x' })).status, 201);
 });

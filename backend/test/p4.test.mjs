@@ -101,8 +101,8 @@ test('PATCH /api/tasks/:id: hủy, thử lại, ưu tiên, 400/404/409/401/403',
   assert.equal(r.json.status, 'queued');
   assert.equal(r.json.attempts, 0);
   b.store.updateTask(t.id, { status: 'running', attempts: 1 });
-  assert.equal((await http(b, { method: 'PATCH', path: p, body: { status: 'cancelled' } })).status, 409);
   assert.equal((await http(b, { method: 'PATCH', path: p, body: { status: 'queued' } })).status, 409);
+  assert.equal((await http(b, { method: 'PATCH', path: p, body: { status: 'cancelled' } })).status, 200); // F-19
   b.store.updateTask(t.id, { status: 'failed' });
   r = await http(b, { method: 'PATCH', path: p, body: { status: 'queued' } });
   assert.equal(r.json.status, 'queued');
