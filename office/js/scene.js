@@ -3,7 +3,7 @@
 import { createScene as createEngine } from './engine/scene.js';
 import { deskByIndex, deskSeatWorld, ROOMS, LEVEL_H } from './engine/layout.js';
 import { CSS2DObject } from '../vendor/addons/renderers/CSS2DRenderer.js';
-import { worldFromState } from './world.mjs';
+import { worldFromState, holdMeeting } from './world.mjs';
 import { statusInfo } from './status.mjs';
 
 export function createScene(canvas, labelHost, { onSelect, onRoom, officeName } = {}) {
@@ -71,14 +71,24 @@ export function createScene(canvas, labelHost, { onSelect, onRoom, officeName } 
     return rows;
   }
 
+  let meetingHold = null, lastState = null;
+  const arrived = (ids) => ids.every((id) => { const av = engine.byName.get(id); return !av || (av.activity === 'meeting' && av.walking < 0.5); });
+  function applyMeeting(meeting) {
+    const h = holdMeeting(meetingHold, meeting, performance.now(), arrived);
+    meetingHold = h.hold;
+    const mKey = h.meeting ? h.meeting.participants.join(',') : '';
+    if (mKey !== lastMeetingKey) { lastMeetingKey = mKey; engine.setMeeting(h.meeting); }
+  }
+  setInterval(() => { if (meetingHold && lastState) applyMeeting(worldFromState(lastState).meeting); }, 1000);
+
   function update(state) {
+    lastState = state;
     const w = worldFromState(state);
     const first = spawned.size === 0;
     engine.syncAvatars(first ? rowsFor(w.agents) : [], w.agents);
     spawned = new Set(w.agents.map((a) => a.name));
     engine.setWork(w.work);
-    const mKey = w.meeting ? w.meeting.participants.join(',') : '';
-    if (mKey !== lastMeetingKey) { lastMeetingKey = mKey; engine.setMeeting(w.meeting); }
+    applyMeeting(w.meeting);
     for (const a of w.agents) {
       const icon = w.icons[a.name];
       const key = icon ? `${icon.kind}:${icon.text}` : '';

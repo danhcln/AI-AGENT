@@ -125,7 +125,7 @@ export function createScene(canvas, labelHost, events = {}) {
     // P4: tối đa 1.5 để giữ ≥ 30 khung hình/giây trên máy Windows thường.
     renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5));
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     // P4: bóng không vẽ lại mỗi khung; frame() bật needsUpdate mỗi SHADOW_EVERY khung (nhân vật vẫn có bóng đi theo).
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = true;

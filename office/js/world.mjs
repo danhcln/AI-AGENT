@@ -87,6 +87,16 @@ export function worldFromState(state) {
   return { agents: out, icons, meeting, work: { chatLive: [], cron: false, a2a: qaVisits(state, out) }, desks };
 }
 
+// Giữ cảnh họp: goal sang `running` quá nhanh (lập kế hoạch ~9 giây) thì cả đội chưa kịp tới ghế.
+// Giữ tối thiểu `minMs` kể từ lúc bắt đầu họp, và tới khi mọi người đã tới ghế (lấy cái sau).
+// hold = { meeting, since } | null. -> { hold, meeting }. Hàm thuần.
+export const MEETING_MIN_MS = 25000;
+export function holdMeeting(hold, meeting, now, arrived = () => true, minMs = MEETING_MIN_MS) {
+  if (meeting) return { hold: { meeting, since: hold?.since ?? now }, meeting };
+  if (hold && (now - hold.since < minMs || !arrived(hold.meeting.participants))) return { hold, meeting: hold.meeting };
+  return { hold: null, meeting: null };
+}
+
 // QA đi tới bàn người làm: agent phòng `qa` đang `working` trên việc của người khác đang `qa_review`.
 export function qaVisits(state, agents) {
   const byId = new Map(agents.map((a) => [a.name, a]));

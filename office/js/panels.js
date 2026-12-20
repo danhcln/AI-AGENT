@@ -227,14 +227,14 @@ export function createPanels({ api, getState, scene, isMock }) {
     box.append(h('h3', {}, 'KPI ', days));
     try {
       const k = await call(`/api/kpi?days=${state.kpiDays}`);
-      box.append(kpiTable('Theo phòng ban', k.departments, (r) => P.departmentLabel(r.department), true), kpiTable('Theo agent', k.agents, (r) => r.agent_id, false));
+      box.append(kpiTable('Theo phòng ban', k.departments, (r) => P.departmentLabel(r.department), true), kpiTable('Theo agent', k.agents, (r) => P.agentName(getState().roster, r.agent_id), false));
     } catch (err) { box.append(h('div', { class: 'pmsg err', text: await errText(err) })); }
   }
   function kpiTable(title, rows, nameOf, full) {
     const widths = P.barWidths(rows, 'done');
     const head = full ? ['Phòng', 'Xong', 'Lỗi', 'Làm lại', 'Đạt QA', 'TB'] : ['Agent', 'Xong', 'Lỗi', 'TB'];
     const t = h('table', { class: 'kpi' }, h('thead', {}, h('tr', {}, head.map((x) => h('th', { text: x })))), h('tbody', {}, rows.map((r, i) => h('tr', {},
-      h('td', { text: nameOf(r) }),
+      h('td', { text: nameOf(r), title: r.agent_id ?? r.department ?? '' }),
       h('td', {}, h('div', { class: 'bar' }, h('i', { style: `width:${widths[i]}%` })), h('span', { text: String(r.done) })),
       h('td', { text: String(r.failed) }),
       full && h('td', { text: String(r.rework) }), full && h('td', { text: P.pct(r.qa_pass_rate) }),
@@ -267,7 +267,7 @@ export function createPanels({ api, getState, scene, isMock }) {
 
   // --- 7. Hạn mức Claude ---
   function renderQuotaChip() {
-    const u = P.formatUsage(getState().usage);
+    const u = P.formatUsage(getState().usage, Date.now(), getState().roster);
     const el = document.getElementById('quota-chip');
     el.textContent = '⚡ ' + u.short;
     el.dataset.level = u.level;
@@ -276,7 +276,7 @@ export function createPanels({ api, getState, scene, isMock }) {
   function renderQuota() {
     renderQuotaChip();
     if (!isOpen('quota')) return;
-    const u = P.formatUsage(getState().usage);
+    const u = P.formatUsage(getState().usage, Date.now(), getState().roster);
     const box = clear(R.quota);
     box.append(h('h3', { text: 'Hạn mức Claude' }));
     if (!u.known) return box.append(h('div', { class: 'muted', text: 'Orchestrator chưa báo số liệu (chưa có lượt chạy nào).' }));
@@ -288,7 +288,7 @@ export function createPanels({ api, getState, scene, isMock }) {
       u.resetText && h('div', { class: 'qrow' }, h('span', { text: 'Mở lại lúc' }), h('b', { text: u.resetText })),
       h('div', { class: 'qrow' }, h('span', { text: 'Đang chạy / đang chờ' }), h('b', { text: `${u.running} / ${u.queued}` })),
       h('h4', { text: 'Token hôm nay' }), ...u.tokens.map(([k, v]) => h('div', { class: 'qrow' }, h('span', { text: k }), h('b', { text: v }))),
-      h('h4', { text: 'Lượt chạy theo agent' }), ...(u.byAgent.length ? u.byAgent.map(([k, v]) => h('div', { class: 'qrow' }, h('span', { text: k }), h('b', { text: String(v) }))) : [h('div', { class: 'muted', text: 'Chưa có.' })])];
+      h('h4', { text: 'Lượt chạy theo agent' }), ...(u.byAgent.length ? u.byAgent.map(([k, v, name]) => h('div', { class: 'qrow' }, h('span', { text: name, title: k }), h('b', { text: String(v) }))) : [h('div', { class: 'muted', text: 'Chưa có.' })])];
     box.append(...rows.flat().filter(Boolean));
   }
 

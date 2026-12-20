@@ -1326,12 +1326,8 @@ export function buildOffice(scene, hour, opts = {}) {
                 n.z2 - n.z1 + 0.6
             ]
         ]){
-            const p = box(pw, 0.55, pd, 0x8f9aa0, {
-                rough: 0.9
-            });
-            p.position.set(px, LEVEL_H * 2 + 0.35, pz);
-            p.castShadow = true;
-            group.add(p);
+            // P4 polish: lan can mái tầng trên che phòng họp khi nhìn từ trên xuống, nên bỏ.
+            void pw; void pd; void px; void pz;
         }
     }
     for (const bar of [
@@ -1377,18 +1373,6 @@ export function buildOffice(scene, hour, opts = {}) {
         }
     }
     const panelRows = [
-        {
-            x: 0,
-            z: -19,
-            w: HALF_W * 2 - 4,
-            y: LEVEL_H * 2 - 0.35
-        },
-        {
-            x: 0,
-            z: -15.5,
-            w: HALF_W * 2 - 4,
-            y: LEVEL_H * 2 - 0.35
-        },
         {
             x: -21,
             z: -13,

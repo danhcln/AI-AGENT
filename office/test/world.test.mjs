@@ -168,3 +168,17 @@ test('hiệu năng: pixel ratio ≤ 1.5, dừng vẽ khi tab ẩn, hạ chất l
   assert.match(eng, /stats\.fps < 30/);
   assert.match(wrap, /document\.hidden\) engine\.stop\(\)/);
 });
+
+test('holdMeeting: giữ phòng họp tối thiểu 25 giây và tới khi mọi người đã tới ghế', async () => {
+  const { holdMeeting } = await import('../js/world.mjs');
+  const m = { state: 'running', participants: ['ceo', 'a'], currentSpeaker: 'ceo' };
+  let r = holdMeeting(null, m, 1000);
+  assert.equal(r.meeting, m);
+  r = holdMeeting(r.hold, null, 10000, () => true); // goal sang running sau 9 giây
+  assert.equal(r.meeting, m);
+  r = holdMeeting(r.hold, null, 27000, () => false); // đủ 25 giây nhưng chưa tới đủ
+  assert.equal(r.meeting, m);
+  r = holdMeeting(r.hold, null, 28000, () => true);
+  assert.equal(r.meeting, null);
+  assert.equal(r.hold, null);
+});
