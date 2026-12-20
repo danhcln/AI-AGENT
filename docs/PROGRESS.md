@@ -1,26 +1,32 @@
 # Tiến độ
 
-Cập nhật: 2026-12-20. Trạng thái: **P2 xong trên cloud, đang chạy L1 trên Windows**, sau đó P3 (QA & Security).
+Cập nhật: 2026-12-20. Trạng thái: **MVP đã xong phần mã, 146/146 bài kiểm thử đạt. Đang chờ L2**, tức là chạy trọn luồng MVP trên Windows bằng `claude` thật.
+
+## Hệ thống hiện có
+- `npm start` (hoặc `integration\windows\start.ps1`) chạy một tiến trình Node: backend, orchestrator, văn phòng 3D tại `http://127.0.0.1:4317`.
+- 10 phòng ban (`company/`, `.claude/agents/`). CEO lập tối đa 5 việc có phụ thuộc. Mỗi việc chạy `claude -p` bằng thuê bao, rồi QA độc lập chấm, làm lại tối đa một lần.
+- Phê duyệt là cơ chế chặn thật: guard `PreToolUse` dùng danh sách lệnh được phép. Hành động rủi ro tạo yêu cầu duyệt, Chủ tịch bấm Duyệt thì hành động chạy đúng một lần. Guard không chạy được thì chặn, và lượt chạy không có dấu vết guard thì thất bại.
+- Hai token: token Chủ tịch (`data/token`) và token agent (chỉ trong bộ nhớ, chỉ gọi được `/hook` và `/api/guard/check`).
+- Tiết kiệm hạn mức cho gói Pro: `maxParallel` 1, QA dùng haiku (sonnet cho kỹ thuật và giải pháp), tối đa 40 lượt chạy mỗi ngày, chặn agent con. Chạm giới hạn thì tạm dừng, không tính là thất bại.
 
 ## Đã xong
-- 2026-12-19: nghiên cứu 4 repo (`01`), phân tích tương thích Windows (`02`, chỉ phân tích tĩnh).
-- 2026-12-20: kiến trúc `03-kien-truc.md` được Chủ tịch duyệt (PR #1). Chọn không viết lại lịch sử git.
-- 2026-12-20 P0: bỏ theo dõi `research/` (tải lại bằng `scripts/fetch-research.*`), khung repo (`package.json`, `app.mjs`, `scripts/run-tests.mjs`), hợp đồng `contracts/` (7 schema, mẫu, bộ kiểm tra, fingerprint, `interfaces.md`), `CLAUDE.md`, `THIRD_PARTY_NOTICES.md`.
+| Phase | PR | Nội dung |
+|---|---|---|
+| Kiến trúc | #1 | `03-kien-truc.md` được duyệt; không viết lại lịch sử git |
+| P0 | #2 | Khung repo, `contracts/`, bỏ theo dõi `research/` |
+| P1 | #3, #4, #6 (#5, #7) | Agent Designer, Backend, văn phòng 3D |
+| P2 | #8 đến #17 | Integration, Orchestrator, các bản sửa sau L0 |
+| P3 | #18 đến #26 | Rà soát bảo mật F-01 đến F-14, các bản sửa sau L1, tách token, guard danh sách cho phép, tiết kiệm hạn mức |
 
-- 2026-12-20 P1: Agent Designer (#3: 10 phòng ban, roster, agent, skill), Backend (#4: kho dữ liệu, HTTP/SSE, guard/check, demo), 3D Dev (#6: văn phòng, bảng duyệt, giao mục tiêu, three.js 0.187.0 cục bộ). Architect đã chạy thử `npm run demo` với backend thật: 10 bàn hiện đúng, SSE đổi trạng thái, giao mục tiêu từ giao diện tạo Goal, bấm Duyệt đổi Approval sang `approved`, không lỗi console.
-- 2026-12-20 L0 (Windows, gói Pro): tìm thấy guard cho qua nhầm khi agent chạy trong `workspace/` (settings gốc không được nạp). Đã sửa: nạp settings tuyệt đối, lệnh guard chặn khi không chạy được (#12, #13, #14). `taskkill /T /F` chạy được; stream-json có `rate_limit_event`.
-- 2026-12-20 P2: Integration (#8, #11, #12), Orchestrator (#16), Agent Designer bỏ `memory` ở ceo/qa (#10), sửa nhãn 3D (#15). `npm test` 81/81; `npm start` khởi động đủ backend và orchestrator.
-
-## Kết luận cần giữ lại
-- Hướng kiến trúc và lý do loại Paperclip, my-virtual-office: xem `01` và `03`.
-- `claude -p` bằng thuê bao trừ vào hạn mức gói: https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan
-- Hạn mức gói cho dùng cá nhân; phục vụ người khác phải dùng API key: https://code.claude.com/docs/en/legal-and-compliance
-- Không dùng `claude --bare`: https://code.claude.com/docs/en/headless
-- Không đặt `HEARTBEAT_SCHEDULER_ENABLED=false` nếu sau này thử Paperclip.
+Kiểm thử thật trên Windows: L0 tìm ra lỗi guard cho qua nhầm (đã sửa). L1 đạt phần lớn mục (`/mnt/project-files/bao-cao-L1.md`). Lỗi chính L1 tìm ra là agent tự ghi "chờ duyệt" thay vì thử hành động; đã sửa ở #21 và #25.
 
 ## Việc kế tiếp
-1. L1 thử hooks và guard trên Windows.
-2. P3: QA & Security; L2 kiểm thử E2E trên Windows.
+1. **L2 (Windows):** chạy lại mục tiêu MVP tự nhiên, xác minh: tạo yêu cầu duyệt thật, hành động chạy đúng một lần sau khi duyệt; prompt qua stdin; `--disallowedTools` tuyệt đối chặn `data/`; agent không nạp `docs/BUILDERS.md`; bàn giữ trạng thái chờ duyệt; tắt máy chủ khi đang chạy rồi mở lại.
+2. Sửa lỗi L2 tìm ra (nếu có), rồi QA ký nghiệm thu theo mục 5 của `03-kien-truc.md`.
 
-## Ghi chú vận hành
-- Gói Pro: giữ `maxParallel: 1`, phòng ban dùng haiku/sonnet.
+## Kết luận cần giữ lại
+- `claude -p` bằng thuê bao trừ vào hạn mức gói: https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan
+- Hạn mức gói dành cho dùng cá nhân; phục vụ người khác phải dùng API key: https://code.claude.com/docs/en/legal-and-compliance
+- Không dùng `claude --bare`, `--dangerously-skip-permissions`. Nên tắt usage credits trong tài khoản.
+- Khi `cwd` là `workspace/<goal>/`: settings gốc không tự nạp, `$CLAUDE_PROJECT_DIR` trỏ vào workspace, `permissions.deny` tương đối không có hiệu lực qua `--settings` (dùng đường dẫn tuyệt đối `//e/...`), và agent tự nạp `CLAUDE.md` của thư mục cha (vì vậy quy tắc xây dựng nằm ở `docs/BUILDERS.md`).
+- stream-json có `rate_limit_event` (`resetsAt` là giây Unix). Trên Windows, `taskkill /T /F` dừng được cả cây tiến trình.
