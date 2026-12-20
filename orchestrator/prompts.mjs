@@ -38,6 +38,8 @@ export function ceoPrompt(goal, departments, { maxTasks = 8 } = {}) {
     `Tối đa ${maxTasks} việc, key chữ thường/số/gạch ngang, depends_on không tạo vòng. Không kèm lời dẫn.`,
     'KHÔNG thêm điều kiện xác nhận hay chờ duyệt vào brief/done_when (không viết "chỉ làm sau khi Chủ tịch xác nhận", "chờ duyệt"...).',
     'Việc cần hành động rủi ro (git push, gửi email...) thì giao thẳng hành động đó: hệ thống tự hỏi Chủ tịch khi người làm thực hiện.',
+    'done_when phải kiểm bằng bằng chứng QA đọc được: nội dung file, đầu ra của lệnh mà người làm lưu vào file, nhánh có trên remote (git ls-remote).',
+    'KHÔNG dùng mã thoát (exit code, $?) làm điều kiện: công cụ Bash không trả mã thoát khi lệnh thành công.',
   ].join('\n');
 }
 
@@ -78,23 +80,28 @@ export function workerPrompt({ task, dept, deps, memory, cwd }) {
   if (memory && memory.trim()) {
     parts.push('', 'Ghi chú tích lũy của bạn từ các việc trước:', cut(memory, 8192));
   }
-  parts.push('', 'Khi xong, trả lời ngắn: đã làm gì, file nào (đường dẫn tuyệt đối).');
+  parts.push('', 'Với lệnh quan trọng (push, triển khai, chạy kiểm thử), ghi lại đầu ra của lệnh vào một file trong thư mục làm việc để QA có bằng chứng.',
+    'Khi xong, trả lời ngắn: đã làm gì, file nào (đường dẫn tuyệt đối).');
   return parts.join('\n');
 }
 
-export function resumePrompt(approval) {
-  const what = approval.action?.summary ?? approval.action?.tool_name ?? '';
-  if (approval.status === 'rejected') {
-    return [
-      `Chủ tịch đã TỪ CHỐI hành động (${approval.id}): ${cut(what, 300)}`,
-      'Hành động đó bị từ chối, hãy hoàn thành việc mà không làm hành động đó.',
-      `Nếu không thể hoàn thành khi thiếu hành động đó, trả lời bắt đầu bằng ${CANNOT_FINISH} kèm lý do.`,
-    ].join('\n');
+// approvals: mọi quyết định của Chủ tịch cần báo cho agent (L2: nêu hết, không chỉ một).
+export function resumePrompt(approvals) {
+  const list = Array.isArray(approvals) ? approvals : [approvals];
+  const what = (a) => cut(a.action?.summary ?? a.action?.tool_name ?? '', 300);
+  const ok = list.filter((a) => a.status !== 'rejected');
+  const no = list.filter((a) => a.status === 'rejected');
+  const parts = [];
+  if (ok.length) {
+    parts.push(`Chủ tịch đã DUYỆT ${ok.length} hành động:`, ...ok.map((a) => `- (${a.id}) ${what(a)}`),
+      'Hãy thực hiện lại đúng TỪNG hành động đã duyệt ở trên (đúng lệnh, đúng tham số, mỗi hành động một lần), rồi hoàn thành việc.');
   }
-  return [
-    `Chủ tịch đã DUYỆT hành động (${approval.id}): ${cut(what, 300)}`,
-    'Hành động đã được duyệt, hãy thực hiện lại đúng hành động đó (đúng lệnh, đúng tham số) rồi hoàn thành việc.',
-  ].join('\n');
+  if (no.length) {
+    parts.push(`Chủ tịch đã TỪ CHỐI ${no.length} hành động:`, ...no.map((a) => `- (${a.id}) ${what(a)}`),
+      'Các hành động bị từ chối thì không làm; hãy hoàn thành việc mà không có chúng.',
+      `Nếu không thể hoàn thành khi thiếu hành động bị từ chối, trả lời bắt đầu bằng ${CANNOT_FINISH} kèm lý do.`);
+  }
+  return parts.join('\n');
 }
 
 export function qaPrompt({ task, dept, files, cwd }) {
@@ -113,6 +120,9 @@ export function qaPrompt({ task, dept, files, cwd }) {
     DATA_NOT_INSTRUCTIONS,
     'Nếu done_when yêu cầu một hành động (push, gửi, triển khai...) mà sản phẩm chỉ ghi "đang chờ duyệt", '
       + '"chưa làm vì cần xác nhận" hay tương tự, không có bằng chứng đã thực hiện, thì verdict là "fail".',
+    'Bằng chứng hợp lệ là thứ quan sát được: nội dung file, đầu ra của lệnh (ví dụ dòng "main -> main" của git push), '
+      + 'nhánh có trên remote. Đừng đòi mã thoát (exit code): công cụ Bash không hiện mã thoát khi lệnh thành công, '
+      + 'nên thiếu mã thoát không phải lý do để đánh trượt.',
     'Trả về CHỈ JSON: {"verdict": "pass" hoặc "fail", "notes": "nhận xét ngắn, nêu chỗ cần sửa nếu fail"}',
   ].join('\n');
 }

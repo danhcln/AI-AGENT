@@ -4,8 +4,8 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { detectRateLimit, isRateLimit, parseResetAt, DEFAULT_PAUSE_MS } from '../rate-limit.mjs';
-import { extractJson, parseQa, validatePlan, waitsForApproval } from '../plan.mjs';
-import { fileList, workerPrompt } from '../prompts.mjs';
+import { extractJson, mentionsExitCode, parseQa, validatePlan, waitsForApproval } from '../plan.mjs';
+import { fileList, resumePrompt, workerPrompt } from '../prompts.mjs';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -139,4 +139,17 @@ test('orchestrator không đọc data/token (F-02)', () => {
   for (const f of readdirSync(dir).filter((n) => n.endsWith('.mjs'))) {
     assert.ok(!/['"]token['"]/.test(readFileSync(join(dir, f), 'utf8')), f);
   }
+});
+
+test('L2: done_when dựa vào mã thoát bị từ chối; resumePrompt nêu mọi quyết định', () => {
+  for (const x of ['Lệnh push trả mã thoát 0', 'exit code 0', 'echo $? in ra 0']) assert.ok(mentionsExitCode(x), x);
+  assert.ok(!mentionsExitCode('Đầu ra git push có dòng main -> main'));
+  const bad = JSON.stringify({ goal_summary: 's', tasks: [{ ...t('a', 'rnd'), done_when: 'git push có exit code 0' }] });
+  assert.match(validatePlan(bad, DEPS).errors[0], /mã thoát/);
+  const a = (id, status, command) => ({ id, status, action: { tool_name: 'Bash', summary: command } });
+  const p = resumePrompt([a('A-1', 'approved', 'git push'), a('A-2', 'approved', 'git tag'), a('A-3', 'rejected', 'npm publish')]);
+  assert.match(p, /DUYỆT 2 hành động/);
+  assert.ok(p.includes('A-1') && p.includes('A-2') && p.includes('A-3'));
+  assert.match(p, /TỪ CHỐI 1 hành động/);
+  assert.match(resumePrompt(a('A-9', 'approved', 'x')), /A-9/); // vẫn nhận một đối tượng
 });

@@ -136,7 +136,9 @@ test('kế hoạch hợp lệ (có khối ```json) → chạy đúng thứ tự 
   assert.equal(ceoCall.task_id, `plan:${g.id}`); // F-05
   const qaCalls = calls.filter((c) => c.agent === 'qa');
   assert.match(qaCalls[0].prompt, /"chưa làm vì cần xác nhận"/);
-  assert.deepEqual(qaCalls.map((c) => c.args[c.args.indexOf('--model') + 1]), ['haiku', 'sonnet', 'sonnet']);
+  assert.match(qaCalls[0].prompt, /Đừng đòi mã thoát/); // L2 mục 5
+  assert.match(ceoCall.prompt, /KHÔNG dùng mã thoát/);
+  assert.deepEqual(qaCalls.map((c) => c.args[c.args.indexOf('--model') + 1]), ['haiku', 'haiku', 'haiku']);
   assert.ok(eng.prompt.includes(join(s.root, 'workspace', g.id, 'b.md'))); // đường dẫn tuyệt đối của sản phẩm phụ thuộc
   assert.match(eng.prompt, /Đã viết b\.md/);
   assert.equal(eng.args[eng.args.indexOf('--allowedTools') + 1].includes(','), true);
@@ -329,7 +331,8 @@ test('khởi động lại giữa chừng: running → queued và chạy lại',
   assert.equal(s.store.getTask(tid).status, 'running');
   await s.orch.stop();
   const call = s.calls().find((c) => c.agent === 'rnd');
-  await waitFor(() => !isAlive(call.pid), 3000, 'tiến trình dừng');
+  // L2 mục 4: dừng orchestrator thì dừng cả cây tiến trình (claude và tiến trình con của nó)
+  await waitFor(() => !isAlive(call.pid) && !isAlive(call.grandchild_pid), 3000, 'cây tiến trình dừng');
   assert.equal(s.store.getTask(tid).status, 'running'); // dừng không ghi kết quả
   s.orch = s.make();
   await s.orch.start();
@@ -473,5 +476,58 @@ test('khởi động lại: tiến trình claude mồ côi từ lần trước b
   await s.orch.start();
   await waitFor(() => !isAlive(orphan.pid), 3000, 'tiến trình mồ côi dừng');
   assert.deepEqual(JSON.parse(readFileSync(join(s.root, 'data', 'orchestrator', 'state.json'), 'utf8')).pids, {});
+  await s.close();
+});
+
+test('L2: duyệt nhiều yêu cầu cùng lúc → chạy tiếp nêu đủ; còn yêu cầu chưa dùng thì chạy tiếp lần nữa trước QA', async () => {
+  const push = { tool_name: 'Bash', tool_input: { command: 'git push origin main' } };
+  const tag = { tool_name: 'Bash', tool_input: { command: 'git push origin v1.0' } };
+  const s = await setup({
+    ceo: [{ result: JSON.stringify(plan([ptask('a', 'engineering')])) }],
+    engineering: [
+      { guards: [push, tag], result: 'Hai lệnh bị chặn, đang chờ duyệt' },
+      { guard: push, result: 'Đã push main' }, // quên lệnh thứ hai
+      { guard: tag, result: 'Đã push tag' },
+    ],
+    qa: [PASS],
+  });
+  await s.orch.start();
+  const g = s.store.createGoal('Mục tiêu');
+  await waitFor(() => s.store.listApprovals({ status: 'pending' }).length === 2
+    && s.store.listTasks({ status: 'waiting_approval' }).length === 1
+    && s.orch._state().active.length === 0, 10_000, 'hai yêu cầu chờ duyệt');
+  const [a1, a2] = s.store.listApprovals({ status: 'pending' });
+  s.store.decideApproval(a1.id, 'approve', 'chu-tich');
+  s.store.decideApproval(a2.id, 'approve', 'chu-tich');
+  await waitFor(() => goalDone(s, g.id), 10_000, 'goal xong');
+  const t = s.store.getTask(s.store.getGoal(g.id).task_ids[0]);
+  assert.equal(t.status, 'done', t.error);
+  const work = s.calls().filter((c) => c.agent === 'engineering');
+  assert.equal(work.length, 3);
+  assert.ok(work[1].prompt.includes(a1.id) && work[1].prompt.includes(a2.id), 'lời nhắn chạy tiếp nêu đủ hai yêu cầu');
+  assert.ok(work[2].prompt.includes(a2.id) && !work[2].prompt.includes(a1.id), 'lần chạy thêm chỉ nêu yêu cầu chưa dùng');
+  assert.equal(work[2].resume, work[0].session_id);
+  assert.deepEqual([work[1].guard.decision, work[2].guard.decision], ['allow', 'allow']);
+  assert.deepEqual([a1, a2].map((a) => s.store.getApproval(a.id).status), ['consumed', 'consumed']);
+  assert.equal(s.store.listApprovals({ status: 'pending' }).length, 0); // không xin duyệt lại
+  assert.equal(s.calls().filter((c) => c.agent === 'qa').length, 1);
+  await s.close();
+});
+
+test('L2: yêu cầu đã duyệt mà agent không bao giờ làm → chạy thêm tối đa maxReResumes lần rồi sang QA', async () => {
+  const push = { tool_name: 'Bash', tool_input: { command: 'git push origin main' } };
+  const s = await setup({
+    ceo: [{ result: JSON.stringify(plan([ptask('a', 'engineering')])) }],
+    engineering: [{ guard: push, result: 'chờ' }, { result: 'Tôi không push' }],
+    qa: [PASS],
+  }, { maxReResumes: 1 });
+  await s.orch.start();
+  const g = s.store.createGoal('Mục tiêu');
+  await waitFor(() => s.store.listApprovals({ status: 'pending' }).length === 1
+    && s.orch._state().active.length === 0, 10_000, 'chờ duyệt');
+  s.store.decideApproval(s.store.listApprovals({ status: 'pending' })[0].id, 'approve', 'chu-tich');
+  await waitFor(() => goalDone(s, g.id), 10_000, 'goal xong');
+  assert.equal(s.calls().filter((c) => c.agent === 'engineering').length, 3); // lượt đầu, chạy tiếp, chạy thêm 1 lần
+  assert.equal(s.calls().filter((c) => c.agent === 'qa').length, 1);
   await s.close();
 });
