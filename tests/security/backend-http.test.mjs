@@ -129,29 +129,29 @@ test('SSE có token nhận sự kiện goal', async () => {
 
 // ---- Lỗ hổng còn mở ----
 
-test('F-02: token của agent không được tự duyệt phê duyệt của chính nó', { todo: 'F-02 cần token riêng cho Chủ tịch' }, async () => {
-  // Agent nhận đúng token này qua COMPANY_TOKEN (orchestrator/index.mjs:125).
-  const agentToken = b.token;
+test('F-02: token của agent không được tự duyệt phê duyệt của chính nó', async () => {
+  // Agent chỉ nhận agentToken qua COMPANY_TOKEN (app.mjs).
+  const agentToken = b.agentToken;
   const a = await raw(b, { method: 'POST', path: '/api/guard/check', token: agentToken, body: { session_id: 's-f02', tool_name: 'Bash', tool_input: { command: 'git push' } } });
   const r = await raw(b, { method: 'POST', path: `/api/approvals/${a.json.approval_id}/decision`, token: agentToken, body: { decision: 'approve' } });
   assert.equal(r.status, 403);
 });
 
-test('F-09: session_id rỗng không dùng được phê duyệt của phiên khác', { todo: 'F-09' }, async () => {
+test('F-09: session_id rỗng không dùng được phê duyệt của phiên khác', async () => {
   const a = await raw(b, { method: 'POST', path: '/api/guard/check', body: { session_id: 's-f09', tool_name: 'Bash', tool_input: { command: 'git push f09' } } });
   await raw(b, { method: 'POST', path: `/api/approvals/${a.json.approval_id}/decision`, body: { decision: 'approve' } });
   const r = await raw(b, { method: 'POST', path: '/api/guard/check', body: { session_id: '', tool_name: 'Bash', tool_input: { command: 'git push f09' } } });
   assert.notEqual(r.json?.decision, 'allow');
 });
 
-test('F-10: thân JSON không phải object trả 400, không phải 500', { todo: 'F-10' }, async () => {
+test('F-10: thân JSON không phải object trả 400, không phải 500', async () => {
   for (const path of ['/api/goals', '/api/guard/check', '/api/approvals/A-1/decision']) {
     const r = await raw(b, { method: 'POST', path, body: 'null' });
     assert.equal(r.status, 400, path);
   }
 });
 
-test('F-11: trang có Referrer-Policy no-referrer (token nằm trong URL)', { todo: 'F-11' }, async () => {
+test('F-11: trang có Referrer-Policy no-referrer (token nằm trong URL)', async () => {
   const r = await raw(b, { path: '/', token: false });
   assert.equal(r.headers['referrer-policy'], 'no-referrer');
 });

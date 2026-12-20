@@ -191,9 +191,11 @@ export function createStore({ dataDir, root, bus }) {
       return copy(a);
     },
     // Đồng bộ và chạy trong một tiến trình, nên "tìm rồi đổi trạng thái" là nguyên tử.
+    // F-09: chỉ khớp khi hai bên cùng có session_id khác rỗng và bằng nhau.
     consumeApproval({ session_id = null, fingerprint: fp }) {
+      if (typeof session_id !== 'string' || !session_id) return null;
       const a = approvals.find((x) => x.status === 'approved' && x.action.fingerprint === fp
-        && (!x.session_id || !session_id || x.session_id === session_id));
+        && x.session_id && x.session_id === session_id);
       if (!a) return null;
       a.status = 'consumed';
       a.consumed_at = now();
