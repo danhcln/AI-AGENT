@@ -1,0 +1,92 @@
+{
+  "goal": {
+    "id": "G-20261220-01",
+    "text": "Lập đề xuất và báo giá chatbot CSKH cho một công ty bán lẻ",
+    "status": "running",
+    "task_ids": ["T-20261220-001", "T-20261220-002"],
+    "summary": null,
+    "error": null,
+    "created_at": "2026-12-20T10:00:00+07:00",
+    "updated_at": "2026-12-20T10:00:05+07:00"
+  },
+  "task": {
+    "id": "T-20261220-002",
+    "goal_id": "G-20261220-01",
+    "title": "Soạn đề xuất giải pháp chatbot",
+    "brief": "Dựa trên requirements.md, viết proposal.md gồm: bối cảnh, giải pháp, kiến trúc, lộ trình, rủi ro.",
+    "department": "solutions",
+    "agent": "solutions",
+    "depends_on": ["T-20261220-001"],
+    "done_when": "Có file proposal.md đủ 5 mục",
+    "status": "queued",
+    "attempts": 0,
+    "session_id": null,
+    "deliverables": [],
+    "qa": { "verdict": null, "notes": null },
+    "approval_ids": [],
+    "error": null,
+    "resume_at": null,
+    "created_at": "2026-12-20T10:00:05+07:00",
+    "updated_at": "2026-12-20T10:00:05+07:00"
+  },
+  "approval": {
+    "id": "A-20261220-001",
+    "task_id": "T-20261220-002",
+    "agent_id": "engineering",
+    "session_id": "6f1c2a9e-7d1b-4a55-9a43-0c2b8f3e1d77",
+    "action": {
+      "tool_name": "Bash",
+      "summary": "git push origin main",
+      "fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "reason": "Đẩy mã lên GitHub là hành động ra ngoài",
+    "status": "pending",
+    "single_use": true,
+    "requested_at": "2026-12-20T10:05:00+07:00",
+    "decided_at": null,
+    "decided_by": null,
+    "consumed_at": null
+  },
+  "agent-status-event": {
+    "v": 1,
+    "ts": "2026-12-20T10:01:02+07:00",
+    "agent_id": "sales",
+    "department": "sales",
+    "status": "working",
+    "task_id": "T-20261220-001",
+    "session_id": "6f1c2a9e-7d1b-4a55-9a43-0c2b8f3e1d77",
+    "detail": "Đang khảo sát nhu cầu khách hàng",
+    "source": "hook",
+    "link": { "kind": "handoff", "from": "ceo", "to": "sales" }
+  },
+  "plan": {
+    "goal_summary": "Đề xuất và báo giá chatbot CSKH",
+    "tasks": [
+      { "key": "req", "title": "Khảo sát yêu cầu", "department": "sales", "brief": "Liệt kê nhu cầu, ràng buộc của khách vào requirements.md", "done_when": "requirements.md có ít nhất 5 yêu cầu", "depends_on": [] },
+      { "key": "proposal", "title": "Soạn đề xuất giải pháp", "department": "solutions", "brief": "Viết proposal.md từ requirements.md", "done_when": "proposal.md đủ 5 mục", "depends_on": ["req"] },
+      { "key": "quote", "title": "Lập báo giá", "department": "finance", "brief": "Lập quote.md theo proposal.md", "done_when": "quote.md có bảng chi phí và tổng", "depends_on": ["proposal"] }
+    ]
+  },
+  "department": {
+    "id": "sales",
+    "name": "Kinh doanh",
+    "role": "Tìm hiểu nhu cầu khách hàng, chuẩn bị đề xuất và chốt hợp đồng",
+    "agent": "sales",
+    "model": "sonnet",
+    "effort": "medium",
+    "max_turns": 20,
+    "max_minutes": 20,
+    "tools": ["Read", "Grep", "Glob", "Write", "Edit"],
+    "deny": ["Bash", "WebFetch"],
+    "skills": ["handoff"],
+    "quality_gate": ["Sản phẩm nằm trong workspace của mục tiêu", "Không hứa giá hay cam kết thay Chủ tịch"],
+    "read_only": false
+  },
+  "roster": {
+    "company": "AI Solutions",
+    "agents": [
+      { "agent_id": "ceo", "department": "executive", "display_name": "CEO", "title": "Giám đốc điều hành", "color": "#3366cc", "desk": 0 },
+      { "agent_id": "sales", "department": "sales", "display_name": "Kinh doanh", "color": "#2e9e5b", "desk": 1 }
+    ]
+  }
+}

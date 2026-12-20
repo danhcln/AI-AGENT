@@ -1,6 +1,6 @@
 # 03. Kiến trúc hệ thống công ty AI Solutions
 
-Cập nhật: 2026-12-20. Trạng thái: **chờ Chủ tịch duyệt một lần**. Sau khi duyệt, các thread triển khai liên tục theo mục 3 đến khi QA đạt.
+Cập nhật: 2026-12-20. Trạng thái: **đã duyệt** (2026-12-20, không viết lại lịch sử git). Các thread triển khai liên tục theo mục 3 đến khi QA đạt.
 
 Tài liệu này dựa trên `01-nghien-cuu-repo.md` và `02-tuong-thich-windows.md`, không nghiên cứu lại. Chỗ nào còn là giả định sẽ được ghi **[xác minh ở L0]**: bài thử local đầu tiên (mục 3.3) sẽ kiểm tra.
 
@@ -162,7 +162,7 @@ JSON Schema draft 2020-12, kiểm tra bằng một hàm nhỏ tự viết (khôn
 ```
 `status`: `pending`, `approved`, `rejected`, `consumed`, `expired`.
 
-Thêm: `plan.schema.json` (kế hoạch CEO trả về), `department.schema.json` (file phòng ban), `interfaces.md` (chữ ký hàm giữa các module, ví dụ `mapHook(payload, sessionIndex) → AgentStatusEvent[]` của Integration, `store.createApproval()` của Backend, các route HTTP).
+Thêm: `goal.schema.json`, `plan.schema.json` (kế hoạch CEO trả về), `department.schema.json` (file phòng ban), `roster.schema.json` (chỗ ngồi văn phòng), `examples.json` (mẫu hợp lệ), `index.mjs` (kiểm tra schema), `fingerprint.mjs`, `interfaces.md` (chữ ký hàm giữa các module, ví dụ `mapHook(payload, sessionIndex) → AgentStatusEvent[]` của Integration, `store.createApproval()` của Backend, các route HTTP).
 
 ---
 
@@ -200,21 +200,14 @@ Nếu ưu đãi hết giữa chừng: mọi việc đã nằm trên GitHub, các
 
 ## 7. Thu gọn repo
 
-Hiện trạng: `research/` khoảng 380 MB (Paperclip 314 MB, my-virtual-office 59 MB), lịch sử git nén 121 MB, chỉ có 1 commit. Xóa thư mục bằng commit thường **không** làm repo nhẹ đi vì dữ liệu vẫn nằm trong lịch sử.
+Chủ tịch chọn **không viết lại lịch sử**. Đã làm ở P0:
+1. `docs/nguon-tham-khao.md` ghi 4 repo và commit đã ghim; `scripts/fetch-research.ps1` và `scripts/fetch-research.sh` tải lại đúng commit vào `research/`.
+2. `research/` được bỏ theo dõi (`git rm --cached`) và thêm vào `.gitignore`. Thư mục làm việc trên GitHub gọn; lần clone đầu vẫn tải khoảng 121 MB lịch sử cũ.
 
-Kế hoạch (Architect làm ở P0, **bước 4 cần Chủ tịch đồng ý riêng** vì không hoàn tác được):
-1. Viết `docs/nguon-tham-khao.md` ghi 4 repo và commit đã ghim (bảng đầu `01`), cùng `scripts/fetch-research.ps1` (và bản `.sh` cho cloud) để tải lại đúng commit đó vào `research/` khi cần. Cả 4 repo đều công khai nên không mất gì.
-2. Thêm `research/` vào `.gitignore`. Phần nào cần dùng thì chủ sở hữu chép vào thư mục của mình kèm ghi chú bản quyền.
-3. Tạo commit gốc mới chỉ có `docs/` và khung dự án, trên nhánh tạm, kiểm tra trước.
-4. Đẩy đè `main` bằng commit gốc mới (`git push --force-with-lease`). Repo còn dưới 1 MB.
-5. **Trên máy `E:\AI_AGENT` trước khi đồng bộ:** đổi tên `E:\AI_AGENT\research` thành `E:\AI_AGENT_research_backup` (hoặc chấp nhận tải lại bằng script), vì `git reset --hard origin/main` sẽ xóa các file `research\` từng được theo dõi. Sau đó `git fetch` rồi `git reset --hard origin/main`, chép lại `research\` vào chỗ cũ (đã bị bỏ qua nên git không đụng tới).
-
-Nếu Chủ tịch không muốn đẩy đè lịch sử: chỉ làm bước 1 đến 2. Repo vẫn chạy bình thường, chỉ có lần clone đầu nặng 121 MB.
-
----
+**Lưu ý trên máy `E:\AI_AGENT`:** khi `git pull` commit bỏ theo dõi này, git sẽ **xóa** các file trong `research\` vì chúng từng được theo dõi. Trước khi pull, đổi tên `E:\AI_AGENT\research` thành `E:\AI_AGENT_research_backup`, pull xong thì đổi tên lại (git sẽ bỏ qua nó). Hoặc pull rồi chạy `scripts\fetch-research.ps1`.
 
 ## 8. Việc Chủ tịch cần duyệt
 1. Kiến trúc mục 1 và danh sách 10 phòng ban (Agent Designer có thể chỉnh tên và cách gộp).
 2. Phase và thread ở mục 3, gồm 3 thread local cần máy Windows bật.
 3. Tiêu chí MVP ở mục 5.
-4. Thu gọn repo: có đẩy đè lịch sử (bước 4 mục 7) hay chỉ bỏ theo dõi `research/`.
+4. Thu gọn repo: đã chọn chỉ bỏ theo dõi `research/`.

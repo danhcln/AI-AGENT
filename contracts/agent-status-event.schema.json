@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agent-status-event.schema.json",
+  "title": "AgentStatusEvent",
+  "description": "Trạng thái một agent cho văn phòng 3D. Phát qua SSE, sự kiện tên 'status'.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "ts", "agent_id", "department", "status", "source"],
+  "properties": {
+    "v": { "const": 1 },
+    "ts": { "type": "string", "format": "date-time" },
+    "agent_id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "department": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "status": { "enum": ["idle", "working", "waiting_approval", "blocked", "qa_review", "rate_limited", "error", "done", "offline"] },
+    "task_id": { "type": ["string", "null"] },
+    "session_id": { "type": ["string", "null"] },
+    "detail": { "type": "string", "maxLength": 200 },
+    "source": { "enum": ["hook", "orchestrator", "demo"] },
+    "link": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "from", "to"],
+      "properties": {
+        "kind": { "enum": ["handoff", "report", "approval_request"] },
+        "from": { "type": "string" },
+        "to": { "type": "string" }
+      }
+    }
+  }
+}

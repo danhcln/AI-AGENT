@@ -1,0 +1,18 @@
+# Thông báo bên thứ ba
+
+Các phần chép hoặc chỉnh sửa từ dự án nguồn mở được liệt kê ở đây, kèm thông báo bản quyền gốc. Danh sách được cập nhật mỗi khi một vai chép mã vào repo.
+
+| Phần trong repo | Nguồn | Commit | Giấy phép |
+|---|---|---|---|
+| _(chưa có)_ | | | |
+
+## Văn bản giấy phép
+
+### ai-ceo-framework (MIT)
+Copyright (c) JoinClass LLC. Văn bản đầy đủ: https://github.com/JOINCLASS/ai-ceo-framework/blob/f8c32d3601e44741ab8a1e5d2c7585c3d2496042/LICENSE
+
+### agency-agents (MIT)
+Văn bản đầy đủ: https://github.com/msitarzewski/agency-agents/blob/dca2ec4dfad654e7e0b355786aa79566ecdeb7d1/LICENSE
+
+### three.js (MIT)
+Sẽ thêm khi 3D Dev lưu bản cục bộ vào `office/vendor/`.

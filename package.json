@@ -1,0 +1,21 @@
+{
+  "name": "ai-company",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Công ty AI Solutions chạy trên Claude Code, có văn phòng 3D",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node app.mjs",
+    "demo": "node app.mjs --demo",
+    "test": "node scripts/run-tests.mjs contracts backend orchestrator integration office company tests",
+    "test:contracts": "node scripts/run-tests.mjs contracts",
+    "test:backend": "node scripts/run-tests.mjs backend",
+    "test:orchestrator": "node scripts/run-tests.mjs orchestrator",
+    "test:integration": "node scripts/run-tests.mjs integration",
+    "test:office": "node scripts/run-tests.mjs office",
+    "test:company": "node scripts/run-tests.mjs company",
+    "test:e2e": "node scripts/run-tests.mjs tests"
+  },
+  "license": "UNLICENSED"
+}
