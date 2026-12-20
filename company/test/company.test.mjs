@@ -74,10 +74,11 @@ test('quyền tối thiểu: chỉ Kỹ thuật có Bash; không ai có WebFetch
 });
 
 test('CEO chỉ nhắc phòng ban có thật; skill được khai báo tồn tại', () => {
-  const ids = depts.map(({ d }) => d.id);
+  const ids = depts.map(({ d }) => d.id).filter((id) => id !== 'qa'); // QA là khâu chấm, không nhận việc
   const m = /chỉ được là một trong: ([^.]+)\./.exec(read('.claude/agents/ceo.md'));
   assert.ok(m);
   assert.deepEqual(m[1].split(',').map((s) => s.trim()).sort(), [...ids].sort());
+  assert.match(read('.claude/agents/ceo.md'), /Không\*\* giao việc cho `qa`/);
   for (const { d } of depts) for (const s of d.skills ?? []) {
     assert.ok(existsSync(new URL(`.claude/skills/${s}/SKILL.md`, root)), `thiếu skill ${s}`);
   }
