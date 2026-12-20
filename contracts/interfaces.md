@@ -75,7 +75,10 @@ export function createOrchestrator({ root, store, bus, token, port, config })
 - Chạy mỗi việc:
   `claude -p <prompt> --agent <dept.agent> --model <dept.model> --max-turns <dept.max_turns> --output-format stream-json --verbose --session-id <uuid> --allowedTools <dept.tools> --disallowedTools <dept.deny>`
   với `cwd = workspace/<goal_id>/`, biến môi trường thêm `COMPANY_TOKEN`, `COMPANY_PORT`, `COMPANY_TASK_ID`, `COMPANY_ROOT` (thư mục gốc dự án). Không bao giờ dùng `--bare` hay `--dangerously-skip-permissions`. Cờ chính xác được xác minh ở L0.
-- **Nạp settings đúng một lần** (quyết định 2026-12-20): thêm `--setting-sources user --settings <COMPANY_ROOT>/.claude/settings.json`, để hook và guard chạy dù `cwd` là thư mục con, và không bị nạp hai lần. Đặt sau cờ cấu hình `config.settingsMode` (`"explicit"` mặc định, `"inherit"` để thử), L1 xác minh.
+- **Nạp settings** (chốt sau L0 trên Windows, 2026-12-20): khi `cwd` là `workspace/<goal_id>/`, Claude Code **không** tự nạp `.claude/settings.json` ở thư mục gốc, và `$CLAUDE_PROJECT_DIR` trỏ vào workspace. Vì vậy luôn truyền `--setting-sources project --settings <đường dẫn tuyệt đối COMPANY_ROOT>/.claude/settings.json --strict-mcp-config`, cùng env `COMPANY_ROOT=<thư mục gốc tuyệt đối>`. Bỏ cờ `settingsMode`.
+- **Môi trường của tiến trình con:** xóa mọi biến bắt đầu bằng `CLAUDE` hoặc `ANTHROPIC` (trừ những biến orchestrator tự đặt có tiền tố `COMPANY_`), để không lộ phiên cha hay vô tình dùng API key.
+- **Đường dẫn sản phẩm:** prompt ghi đường dẫn tuyệt đối của workspace và của sản phẩm việc phụ thuộc.
+- **Hạn mức:** stream-json có dòng `{"type":"rate_limit_event","rate_limit_info":{"status","resetsAt","rateLimitType"}}`; `resetsAt` là giây Unix. Coi `status` khác `"allowed"` là bị giới hạn, dùng `resetsAt` cho `resume_at`. Giá trị khi bị giới hạn chưa thấy thực tế: giữ thêm nhận biết theo chuỗi lỗi.
 - **Phát hiện guard không chạy:** lượt chạy kết thúc mà backend không nhận sự kiện hook nào của `session_id` đó thì task `failed` với lỗi "hook không chạy, dừng để an toàn" (không bao giờ coi là thành công).
 - Hết `max_minutes`: Windows `taskkill /PID <pid> /T /F`, nơi khác `kill` nhóm tiến trình.
 - Phát `status` với `source: "orchestrator"` khi giao việc (`link.kind = "handoff"`), khi QA, khi lỗi, khi `rate_limited`.
@@ -99,7 +102,9 @@ Hàm thuần, không I/O. Dùng `payload.session_id` → `lookupSession` để b
 - Trả kết quả theo định dạng hook của Claude Code: JSON `hookSpecificOutput.permissionDecision = "deny"` kèm `permissionDecisionReason`.
 
 ### 3.3. `.claude/settings.json`
-Do Integration tạo: hook `http` gửi `POST /hook` (header `Authorization: Bearer $COMPANY_TOKEN`), hook `command` chạy `node "${COMPANY_ROOT:-$CLAUDE_PROJECT_DIR}/integration/guard.mjs"` cho `PreToolUse`. `permissions.deny` chỉ cho `data/**` (quyết định 2026-12-20): không chặn `.claude/**` để Chủ tịch và các thread xây dựng vẫn sửa được agent, skill; agent của công ty đã bị guard chặn ghi vào `.claude/`.
+Do Integration tạo: hook `http` gửi `POST /hook` (header `Authorization: Bearer $COMPANY_TOKEN`), hook `command` cho `PreToolUse`:
+`[ -z "$COMPANY_ROOT" ] || node "$COMPANY_ROOT/integration/guard.mjs" || exit 2`
+nghĩa là: phiên tương tác (không có `COMPANY_ROOT`) không bị can thiệp; agent của công ty mà guard không chạy được (không tìm thấy file, node lỗi) thì **chặn** (exit 2). Không dùng `$CLAUDE_PROJECT_DIR` (L0: trỏ vào workspace, gây cho qua nhầm). `permissions.deny` chỉ cho `data/**` và phải dùng mẫu chạy đúng khi settings được nạp bằng `--settings` (L1 xác minh mẫu tương đối). Không chặn `.claude/**` để Chủ tịch và các thread xây dựng vẫn sửa được agent, skill; agent của công ty đã bị guard chặn ghi vào `.claude/`.
 
 Cổng: cố định 4317 cho MVP. Đổi cổng thì phải đổi cả `COMPANY_PORT` và URL trong `.claude/settings.json`.
 
