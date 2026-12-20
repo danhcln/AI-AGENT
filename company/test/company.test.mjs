@@ -82,3 +82,12 @@ test('CEO chỉ nhắc phòng ban có thật; skill được khai báo tồn t�
     assert.ok(existsSync(new URL(`.claude/skills/${s}/SKILL.md`, root)), `thiếu skill ${s}`);
   }
 });
+
+test('finance: hồ sơ và tiêu chuẩn chất lượng cùng cho phép đơn giá giả định có nhãn', () => {
+  const fin = depts.find(({ d }) => d.id === 'finance').d;
+  const md = read('.claude/agents/finance.md');
+  assert.match(md, /đơn giá giả định/i);
+  assert.doesNotMatch(md, /không tự bịa\./);
+  assert.ok(fin.quality_gate.some((g) => /đơn giá/i.test(g)));
+  assert.ok(fin.quality_gate.some((g) => /giả định/.test(g)));
+});
