@@ -28,6 +28,12 @@ const WAIT_FOR_APPROVAL = [
   /(?:khi|nếu)\s+(?:có\s+|được\s+)?(?:chủ tịch\s+)(?:duyệt|phê duyệt|xác nhận|đồng ý|cho phép)/i,
   /(?:wait(?:ing)? for|after|once|upon)\s+(?:the\s+)?(?:chairman'?s?\s+)?(?:approv|confirm)/i,
 ];
+// L2: mã thoát không quan sát được qua công cụ Bash khi lệnh thành công, nên không dùng làm done_when.
+const EXIT_CODE = /mã thoát|exit[ _-]?code|exit status|\$\?|%errorlevel%|\$LASTEXITCODE/i;
+export function mentionsExitCode(text) {
+  return EXIT_CODE.test(String(text ?? ''));
+}
+
 export function waitsForApproval(text) {
   return WAIT_FOR_APPROVAL.some((re) => re.test(String(text ?? '')));
 }
@@ -47,6 +53,9 @@ export function validatePlan(text, departmentIds, { maxTasks = 8 } = {}) {
     if (!deps.has(t.department)) errors.push(`Việc "${t.key}": không có phòng ban "${t.department}"`);
     if (waitsForApproval(t.brief) || waitsForApproval(t.done_when)) {
       errors.push(`Việc "${t.key}": không được thêm điều kiện chờ Chủ tịch duyệt/xác nhận vào brief hay done_when; giao thẳng hành động, hệ thống tự hỏi Chủ tịch`);
+    }
+    if (mentionsExitCode(t.done_when)) {
+      errors.push(`Việc "${t.key}": done_when không được dựa vào mã thoát (Bash không hiện mã thoát khi thành công); dùng bằng chứng quan sát được như nội dung file, đầu ra lệnh lưu vào file, nhánh trên remote`);
     }
   }
   for (const t of value.tasks) {

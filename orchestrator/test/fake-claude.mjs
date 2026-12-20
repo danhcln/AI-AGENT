@@ -2,7 +2,7 @@
 // FAKE_CLAUDE_SCENARIO: file JSON { "<agent>": [bước, ...] }; lần gọi thứ n của agent dùng bước thứ n (hết thì dùng bước cuối).
 // FAKE_CLAUDE_LOG: file JSONL ghi mỗi lần gọi (tham số, pid, session, quyết định guard).
 // Một bước: { result, isError, exit, noResult, sessionId: "new", rateLimit: "<chữ>", rateEvent: {...},
-//             hang: true, writeFiles: { "<đường dẫn>": "<nội dung>" }, guard: { tool_name, tool_input },
+//             hang: true, writeFiles: { "<đường dẫn>": "<nội dung>" }, guard: { tool_name, tool_input }, guards: [...],
 //             delayMs, stderr, noHook: true, noGuard: true, noTools: true }
 // Prompt đọc từ stdin khi `-p` không kèm giá trị (F-07). Mặc định giả lập ghi dấu vết guard
 // <COMPANY_ROOT>/data/guard-seen/<session_id> (như integration/guard.mjs) và in một khối tool_use.
@@ -79,9 +79,12 @@ if (!step.noGuard && process.env.COMPANY_ROOT && process.env.COMPANY_TOKEN) {
 if (!step.noHook) {
   entry.hook = await post('/hook', { hook_event_name: 'UserPromptSubmit', session_id: sessionId, cwd: process.cwd(), prompt: 'x' });
 }
-if (step.guard) {
-  const r = await post('/api/guard/check', { session_id: sessionId, tool_name: step.guard.tool_name, tool_input: step.guard.tool_input });
-  entry.guard = r;
+// guard: một hành động; guards: nhiều hành động trong cùng lượt (mỗi cái gọi /api/guard/check một lần).
+const guards = step.guards ?? (step.guard ? [step.guard] : []);
+for (const g of guards) {
+  const r = await post('/api/guard/check', { session_id: sessionId, tool_name: g.tool_name, tool_input: g.tool_input });
+  entry.guards = [...(entry.guards ?? []), r];
+  entry.guard ??= r;
 }
 if (logFile) appendFileSync(logFile, `${JSON.stringify(entry)}\n`);
 

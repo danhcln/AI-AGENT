@@ -38,7 +38,8 @@ export function defaultConfig() {
     promptVia: 'stdin', // F-07: 'stdin' (mặc định) hoặc 'arg' (dòng lệnh quá 30 000 ký tự thì tự chuyển sang stdin)
     requireGuardMarker: true, // F-08: lượt chạy có dùng công cụ phải có data/guard-seen/<session_id>
     // Hạn mức gói Pro
-    qaModelFor: { engineering: 'sonnet', solutions: 'sonnet', default: 'haiku' },
+    qaModelFor: { default: 'haiku' }, // gói Pro: QA dùng Haiku cho mọi phòng; thêm { <phòng>: 'sonnet' } nếu cần
+    maxReResumes: 2, // số lần chạy tiếp thêm khi còn phê duyệt đã duyệt mà chưa dùng
     maxTasksPerGoal: 5,
     maxRunsPerDay: 40,
     dataDir: null, // mặc định <root>/data
@@ -80,6 +81,8 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
 
   const active = new Map(); // 'goal:<id>' | 'task:<id>' -> { kind, run }
   const handledApprovals = new Set();
+  const reResume = new Set(); // task cần chạy tiếp lần nữa vì còn phê duyệt `approved` chưa được dùng
+  const reResumeCount = new Map();
   const hookSessions = new Set(); // session_id đã có sự kiện hook (status, source 'hook')
   const hooksRan = (...ids) => !cfg.requireHooks || ids.some((id) => id && hookSessions.has(id));
   const qaRetries = new Map();
@@ -92,6 +95,8 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
   let protectedHashes = null; // sha256 lúc khởi động
   let tampered = false;
   let budgetNotifiedDay = null;
+  // Tiến trình Node thoát (kể cả lỗi không bắt được) thì dừng cả cây tiến trình claude đang chạy, không để mồ côi.
+  const killAllOnExit = () => { for (const e of active.values()) e.run.kill(); };
 
   // ---------- trạng thái riêng của orchestrator: data/orchestrator/state.json ----------
   // { day: 'YYYY-MM-DD', runs: <số lượt trong ngày>, pids: { <key>: { pid, started } } }
@@ -282,16 +287,17 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
   }
 
   // ---------- người làm ----------
-  function startWorker(task, resumeApproval = null) {
+  // resumeApprovals: các Approval đã quyết (duyệt/từ chối) cần nêu trong lời nhắn chạy tiếp.
+  function startWorker(task, resumeApprovals = null) {
     const d = store.getDepartment(task.department);
     const cwd = workspace(task.goal_id);
     let prompt;
     let sessionId = null;
     let resume = null;
-    if (resumeApproval && task.session_id) {
+    if (resumeApprovals?.length && task.session_id) {
       resume = task.session_id;
-      prompt = resumePrompt(resumeApproval);
-      handledApprovals.add(resumeApproval.id);
+      prompt = resumePrompt(resumeApprovals);
+      for (const a of resumeApprovals) handledApprovals.add(a.id);
     } else {
       sessionId = randomUUID();
       const deps = task.depends_on.map((id) => {
@@ -307,16 +313,16 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
     const t = store.updateTask(task.id, patch);
     const ceo = ceoInfo();
     emitTask(t, 'working',
-      resume ? `Tiếp tục ${t.id} sau quyết định ${resumeApproval.id}` : `${t.status === 'running' && task.status === 'needs_rework' ? 'Làm lại' : 'Nhận việc'} ${t.id}: ${t.title}`,
+      resume ? `Tiếp tục ${t.id} sau quyết định ${resumeApprovals.map((a) => a.id).join(', ')}` : `${t.status === 'running' && task.status === 'needs_rework' ? 'Làm lại' : 'Nhận việc'} ${t.id}: ${t.title}`,
       resume ? undefined : { kind: 'handoff', from: ceo.agent_id, to: t.agent });
     const startedAt = Date.now() - 1000;
     startRun({
       key: `task:${t.id}`, kind: 'worker', dept: d, prompt, sessionId, resume, cwd, taskId: t.id,
-      onDone: (res) => onWorkerDone(t.id, d, res, { startedAt, resume, resumeApproval, cwd, sid }),
+      onDone: (res) => onWorkerDone(t.id, d, res, { startedAt, resume, resumeApprovals, cwd, sid }),
     });
   }
 
-  function onWorkerDone(id, d, res, { startedAt, resume, resumeApproval, cwd, sid }) {
+  function onWorkerDone(id, d, res, { startedAt, resume, resumeApprovals, cwd, sid }) {
     let t = store.getTask(id);
     if (resume) {
       // Ghi lại hành vi thật của --resume để L1 xác minh (guard so khớp approval theo session_id).
@@ -346,10 +352,22 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
     }
     if (!guardRan(res, sid, res.sessionId)) { failTask(t, GUARD_MISSING, { deliverables }); return; }
     if (!res.ok) { failTask(t, describe(res, d), { deliverables }); return; }
-    if (resumeApproval?.status === 'rejected' && String(res.resultText).includes(CANNOT_FINISH)) {
+    if (resumeApprovals?.some((a) => a.status === 'rejected') && String(res.resultText).includes(CANNOT_FINISH)) {
       failTask(t, `Không thể hoàn thành khi hành động bị từ chối: ${cut(res.resultText, 500)}`, { deliverables });
       return;
     }
+    // L2: còn phê duyệt đã duyệt mà chưa dùng (agent chưa làm lại hành động) thì chạy tiếp lần nữa trước khi QA.
+    const unused = approvalsOf(t).filter((a) => a.status === 'approved');
+    const n = reResumeCount.get(id) ?? 0;
+    if (unused.length && t.session_id && n < cfg.maxReResumes) {
+      reResumeCount.set(id, n + 1);
+      reResume.add(id);
+      t = store.updateTask(id, { status: 'waiting_approval', deliverables });
+      log(`${id}: còn ${unused.map((a) => a.id).join(', ')} đã duyệt mà chưa dùng, chạy tiếp lần nữa`);
+      emitTask(t, 'working', `Còn hành động đã duyệt chưa làm: ${unused.map((a) => a.id).join(', ')}`);
+      return;
+    }
+    reResumeCount.delete(id);
     t = store.updateTask(id, { status: 'qa_review', deliverables, error: null });
     emitTask(t, 'qa_review', `Xong ${t.id}, chờ QA`);
   }
@@ -440,14 +458,21 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
     }
   }
 
-  // 'wait' | Approval (đã quyết, chưa xử lý) | null (không còn gì để chờ)
+  const approvalsOf = (t) => t.approval_ids
+    .map((id) => { try { return store.getApproval(id); } catch { return null; } }).filter(Boolean);
+
+  // 'wait' | Approval[] (mọi quyết định cần nêu khi chạy tiếp) | 'qa' | null (không còn gì để chờ)
   function pickDecision(t) {
-    const list = t.approval_ids.map((id) => { try { return store.getApproval(id); } catch { return null; } }).filter(Boolean);
+    const list = approvalsOf(t);
     if (list.some((a) => a.status === 'pending')) return 'wait';
-    const decided = list.filter((a) => (a.status === 'approved' || a.status === 'rejected') && !handledApprovals.has(a.id));
-    if (!decided.length) return null;
-    // Có cả duyệt và từ chối: ưu tiên tiếp tục với cái được duyệt trước.
-    return decided.find((a) => a.status === 'approved') ?? decided[decided.length - 1];
+    // Nêu TẤT CẢ: mọi phê duyệt đã duyệt mà chưa dùng (kể cả đã nêu lần trước nhưng agent chưa làm),
+    // và mọi từ chối chưa báo cho agent.
+    const again = reResume.has(t.id);
+    const decided = list.filter((a) => (a.status === 'approved' && (again || !handledApprovals.has(a.id)))
+      || (a.status === 'rejected' && !handledApprovals.has(a.id)));
+    reResume.delete(t.id);
+    if (decided.length) return decided;
+    return again ? 'qa' : null; // chạy tiếp thêm mà mọi phê duyệt đã được dùng: sang QA
   }
 
   // ---------- dispatcher ----------
@@ -560,7 +585,10 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
           else if (cur.status === 'waiting_approval') {
             const a = pickDecision(cur);
             if (a === 'wait') continue;
-            if (a) startWorker(cur, a);
+            if (a === 'qa') {
+              const n = store.updateTask(cur.id, { status: 'qa_review', error: null });
+              emitTask(n, 'qa_review', `Xong ${n.id}, chờ QA`);
+            } else if (a) startWorker(cur, a);
             else store.updateTask(cur.id, { status: 'queued' }); // không còn phê duyệt nào để chờ
           }
         } else if (cur.status === 'queued' && depsDone(cur, byId)) {
@@ -592,6 +620,7 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
         const n = store.updateTask(t.id, { status: 'queued' });
         log(`Khởi động lại: ${n.id} running -> queued`);
       }
+      process.on('exit', killAllOnExit);
       unsubscribe = bus.subscribe(({ type, payload }) => {
         if (stopped) return;
         if (type === 'status' && payload?.source === 'hook' && payload.session_id) hookSessions.add(payload.session_id);
@@ -605,6 +634,7 @@ export function createOrchestrator({ root, store, bus, token, port, config = {} 
       stopped = true;
       unsubscribe?.();
       unsubscribe = null;
+      process.off('exit', killAllOnExit);
       clearTimeout(timer);
       const runs = [...active.values()].map((e) => { e.run.kill(); return e.run; });
       active.clear();
