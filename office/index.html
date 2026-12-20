@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Văn phòng AI Solutions</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { --ink:#1f2733; --sub:#5d6776; --card:rgba(255,255,255,.92); --line:rgba(20,30,50,.12); }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; overflow:hidden; color:var(--ink); background:#dfe5ee; font-family:"Segoe UI",system-ui,sans-serif; }
+  canvas { position:fixed; inset:0; width:100%; height:100%; display:block; touch-action:none; }
+  .top { position:fixed; z-index:2; top:0; left:0; right:0; display:flex; gap:8px; align-items:center; padding:10px 14px; pointer-events:none; }
+  .top > * { pointer-events:auto; }
+  h1 { margin:0; font-size:16px; }
+  .badge { font-size:11px; font-weight:700; padding:3px 9px; border-radius:999px; background:#8a94a3; color:#fff; }
+  .badge.live { background:#16a34a; } .badge.lost { background:#dc2626; } .badge.demo { background:#7c3aed; }
+  .sum { margin-left:auto; font-size:12px; color:var(--sub); text-align:right; }
+  .tb { font:inherit; font-size:12px; font-weight:700; padding:6px 10px; border:1px solid var(--line); background:var(--card); border-radius:10px; cursor:pointer; color:var(--ink); }
+  .tb b { background:#f0b429; border-radius:999px; padding:0 6px; margin-left:4px; font-size:11px; } .tb b:empty { display:none; }
+  .panel { position:fixed; z-index:3; right:12px; top:52px; width:min(360px,calc(100vw - 24px)); max-height:calc(100vh - 150px); overflow:auto; display:none;
+    background:var(--card); border:1px solid var(--line); border-radius:14px; padding:12px; box-shadow:0 8px 24px rgba(15,23,42,.16); }
+  .panel.on { display:block; } .panel h3 { margin:0 0 8px; font-size:14px; }
+  .muted { font-size:12px; color:var(--sub); }
+  .ap, .goal { border-top:1px solid var(--line); padding:8px 0; font-size:13px; }
+  .ap code { display:block; margin:4px 0; padding:4px 6px; background:#0f172a; color:#d1fae5; border-radius:6px; font-size:12px; word-break:break-all; }
+  .row { display:flex; gap:8px; margin-top:6px; }
+  .row button, .goalform button { font:inherit; font-weight:700; font-size:13px; padding:6px 14px; border:0; border-radius:8px; color:#fff; cursor:pointer; }
+  .ok { background:#16a34a; } .no { background:#dc2626; }
+  .goalform { display:flex; gap:6px; margin-bottom:8px; } .goalform input { flex:1; font:inherit; padding:7px 9px; border:1px solid var(--line); border-radius:8px; }
+  .goalform button { background:#3366cc; }
+  .goal ul { margin:4px 0 0; padding-left:18px; } .goal li { font-size:12px; margin:2px 0; }
+  .tk { font-size:11px; font-weight:700; padding:1px 6px; border-radius:6px; background:#e2e8f0; } .tk.running { background:#bbf7d0; } .tk.done { background:#bfdbfe; } .tk.failed { background:#fecaca; }
+  .dock { position:fixed; z-index:2; left:0; right:0; bottom:0; padding:0 10px 10px; }
+  #detail { max-width:420px; margin-bottom:8px; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:8px 12px; font-size:13px; }
+  #chips { display:flex; gap:8px; overflow-x:auto; padding-bottom:2px; }
+  .chip { flex:0 0 auto; font:inherit; font-size:12px; display:flex; flex-direction:column; align-items:flex-start; gap:2px; padding:7px 10px; background:var(--card); border:1px solid var(--line); border-radius:12px; cursor:pointer; color:var(--ink); min-width:104px; }
+  .chip.sel { outline:2px solid var(--ink); } .chip .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:5px; } .chip .st { font-weight:600; }
+  #msg { position:fixed; z-index:4; left:14px; top:44px; font-size:12px; color:#b91c1c; }
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<div class="top">
+  <h1 id="title">Văn phòng AI</h1><span id="conn" class="badge">…</span>
+  <span class="sum" id="sum"></span>
+  <button class="tb" id="btn-goal">Mục tiêu</button>
+  <button class="tb" id="btn-ap">Chờ duyệt<b id="apcount"></b></button>
+</div>
+<div id="msg"></div>
+<div class="panel" id="p-ap"><h3>Yêu cầu chờ Chủ tịch duyệt</h3><div id="aplist"></div></div>
+<div class="panel" id="p-goal"><h3>Mục tiêu và công việc</h3>
+  <form class="goalform" id="goalform"><input id="goaltext" maxlength="4000" placeholder="Nhập mục tiêu mới…" autocomplete="off"><button type="submit">Giao việc</button></form>
+  <div id="goals"></div></div>
+<div class="dock"><div id="detail" hidden></div><div id="chips"></div></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
