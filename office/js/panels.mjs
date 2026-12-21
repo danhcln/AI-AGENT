@@ -229,3 +229,106 @@ export function prefillFromAgent(agentId, roster) {
   if (!a || NO_DIRECT_DEPARTMENTS.includes(a.department)) return null;
   return { department: a.department, agent_id: a.enabled === false ? '' : a.agent_id };
 }
+
+// --- Kết quả: xem file đầu ra ---
+export const GOAL_STATUS_LABELS = { new: 'Mới', planning: 'Đang lập kế hoạch', running: 'Đang chạy', done: 'Xong', failed: 'Lỗi', cancelled: 'Đã hủy' };
+
+// Mục tiêu xong đứng trước, rồi mới nhất trước. filter: 'done' | 'all'.
+export function sortResultGoals(goals, filter = 'done') {
+  const list = (goals ?? []).filter((g) => filter === 'all' || g.status === 'done' || (g.files ?? []).length);
+  return list.sort((a, b) => (a.status === 'done' ? 0 : 1) - (b.status === 'done' ? 0 : 1) || String(b.created_at).localeCompare(String(a.created_at)));
+}
+
+// File nên mở sẵn: file .md có tên giống báo cáo, nếu không thì .md đầu tiên, rồi file xem được đầu tiên.
+export function defaultResultFile(goal) {
+  const v = (goal?.files ?? []).filter((f) => f.viewable);
+  const md = v.filter((f) => /\.(md|markdown)$/i.test(f.path));
+  return (md.find((f) => /bao-cao|report|tong-ket|ket-qua/i.test(f.path)) ?? md[0] ?? v[0])?.path ?? null;
+}
+
+export function formatBytes(n) {
+  if (!Number.isFinite(n)) return '';
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+export const isMarkdownPath = (p) => /\.(md|markdown)$/i.test(String(p ?? ''));
+
+// Phần trong dòng: **đậm**, *nghiêng*/_nghiêng_, `mã`, [chữ](https://...). Trả mảng đoạn để vẽ bằng textContent.
+export function parseInline(text) {
+  const out = [];
+  const re = /(`+)([^`]+?)\1|\*\*([^*]+?)\*\*|__([^_]+?)__|\*([^*\s][^*]*?)\*|(?<![\w])_([^_\s][^_]*?)_(?![\w])|\[([^\]]+)\]\(([^)\s]+)\)/g;
+  let last = 0;
+  let m;
+  const push = (t, text, extra) => { if (text) out.push({ t, text, ...extra }); };
+  while ((m = re.exec(text))) {
+    push('text', text.slice(last, m.index));
+    if (m[2] !== undefined) push('code', m[2]);
+    else if (m[3] !== undefined || m[4] !== undefined) push('b', m[3] ?? m[4]);
+    else if (m[5] !== undefined || m[6] !== undefined) push('i', m[5] ?? m[6]);
+    else if (/^https?:\/\//i.test(m[8])) push('link', m[7], { href: m[8] });
+    else push('text', `${m[7]} (${m[8]})`); // chỉ http(s) mới thành liên kết
+    last = re.lastIndex;
+  }
+  push('text', text.slice(last));
+  return out;
+}
+
+// Markdown tối giản → khối: h, p, ul, ol, code, quote, hr, table. Không sinh HTML.
+export function parseMarkdown(src) {
+  const lines = String(src ?? '').replace(/\r\n?/g, '\n').split('\n');
+  const blocks = [];
+  const cells = (l) => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => parseInline(c.trim()));
+  let i = 0;
+  while (i < lines.length) {
+    const l = lines[i];
+    let m;
+    if (!l.trim()) { i++; continue; }
+    if ((m = l.match(/^\s*(```|~~~)/))) {
+      const fence = m[1];
+      const body = [];
+      i++;
+      while (i < lines.length && !lines[i].trim().startsWith(fence)) body.push(lines[i++]);
+      i++;
+      blocks.push({ t: 'code', text: body.join('\n') });
+      continue;
+    }
+    if ((m = l.match(/^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/))) { blocks.push({ t: 'h', level: m[1].length, inl: parseInline(m[2]) }); i++; continue; }
+    if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(l)) { blocks.push({ t: 'hr' }); i++; continue; }
+    if (/^\s*\|.*\|\s*$/.test(l) && i + 1 < lines.length && /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(lines[i + 1])) {
+      const head = cells(l);
+      const rows = [];
+      i += 2;
+      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) rows.push(cells(lines[i++]));
+      blocks.push({ t: 'table', head, rows });
+      continue;
+    }
+    if (/^\s*>/.test(l)) {
+      const body = [];
+      while (i < lines.length && /^\s*>/.test(lines[i])) body.push(lines[i++].replace(/^\s*>\s?/, ''));
+      blocks.push({ t: 'quote', inl: parseInline(body.join(' ')) });
+      continue;
+    }
+    const li = (s) => s.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/);
+    if ((m = li(l))) {
+      const ordered = /\d/.test(m[2]);
+      const items = [];
+      while (i < lines.length && (m = li(lines[i])) && /\d/.test(m[2]) === ordered) {
+        let text = m[3];
+        const depth = Math.min(3, Math.floor(m[1].replace(/\t/g, '  ').length / 2));
+        i++;
+        while (i < lines.length && lines[i].trim() && !li(lines[i]) && /^\s+/.test(lines[i])) text += ' ' + lines[i++].trim();
+        const box = text.match(/^\[([ xX])\]\s+(.*)$/);
+        items.push({ depth, check: box ? box[1] !== ' ' : null, inl: parseInline(box ? box[2] : text) });
+      }
+      blocks.push({ t: ordered ? 'ol' : 'ul', items });
+      continue;
+    }
+    const body = [];
+    while (i < lines.length && lines[i].trim() && !/^\s{0,3}(#{1,6}\s|```|~~~|>)/.test(lines[i]) && !li(lines[i]) && !/^\s*\|.*\|\s*$/.test(lines[i])) body.push(lines[i++].trim());
+    if (!body.length) { body.push(l.trim()); i++; }
+    blocks.push({ t: 'p', inl: parseInline(body.join(' ')) });
+  }
+  return blocks;
+}

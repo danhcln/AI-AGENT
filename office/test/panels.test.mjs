@@ -143,3 +143,42 @@ test('agentName: tên hiển thị từ roster, agent đã rời roster hiện m
   const u = P.formatUsage({ runs_today: 3, max_runs_per_day: 40, running: 0, queued: 0, by_agent: { ceo: 2, 'old-agent': 1 } }, Date.now(), roster);
   assert.deepEqual(u.byAgent, [['ceo', 2, 'Giám đốc'], ['old-agent', 1, 'old-agent']]);
 });
+
+test('Kết quả: markdown thành khối, không sinh HTML', () => {
+  const md = '# Tiêu đề\n\nĐoạn **đậm** và *nghiêng*, `mã`, [web](https://a.vn) và [xấu](javascript:alert(1)).\n<script>alert(1)</script>\n\n- một\n  tiếp\n- [x] hai\n\n1. a\n2. b\n\n> trích\n\n---\n\n| Cột | B |\n|---|:-:|\n| 1 | **2** |\n\n```js\nconst x = "<b>";\n```\n';
+  const b = P.parseMarkdown(md);
+  assert.deepEqual(b.map((x) => x.t), ['h', 'p', 'ul', 'ol', 'quote', 'hr', 'table', 'code']);
+  assert.equal(b[0].level, 1);
+  const p = b[1].inl;
+  assert.deepEqual(p.filter((x) => x.t !== 'text').map((x) => x.t), ['b', 'i', 'code', 'link']);
+  assert.equal(p.find((x) => x.t === 'link').href, 'https://a.vn');
+  assert.ok(p.filter((x) => x.t === 'text').map((x) => x.text).join('').includes('xấu (javascript:alert(1)'), 'liên kết không phải http(s) chỉ là chữ');
+  assert.equal(p.filter((x) => x.t === 'link').length, 1);
+  assert.ok(p.some((x) => x.t === 'text' && x.text.includes('<script>')), 'thẻ HTML giữ nguyên là chữ');
+  assert.equal(b[2].items.length, 2);
+  assert.deepEqual(b[2].items[0].inl, [{ t: 'text', text: 'một tiếp' }]);
+  assert.equal(b[2].items[1].check, true);
+  assert.equal(b[6].rows[0][1][0].t, 'b');
+  assert.equal(b[7].text, 'const x = "<b>";');
+  assert.deepEqual(P.parseMarkdown(''), []);
+  assert.deepEqual(P.parseMarkdown('|chỉ một dòng|').map((x) => x.t), ['p']);
+  assert.deepEqual(P.parseInline('snake_case_name'), [{ t: 'text', text: 'snake_case_name' }]);
+});
+
+test('Kết quả: sắp mục tiêu, chọn file mặc định, định dạng cỡ', () => {
+  const goals = [
+    { goal_id: 'G-1', status: 'running', created_at: '3', files: [] },
+    { goal_id: 'G-2', status: 'done', created_at: '1', files: [{ path: 'a.txt', viewable: true }, { path: 'x/bao-cao-de-xuat.md', viewable: true }] },
+    { goal_id: 'G-3', status: 'failed', created_at: '2', files: [{ path: 'b.md', viewable: true }] },
+    { goal_id: 'G-4', status: 'done', created_at: '4', files: [] },
+  ];
+  assert.deepEqual(P.sortResultGoals(goals).map((g) => g.goal_id), ['G-4', 'G-2', 'G-3']);
+  assert.deepEqual(P.sortResultGoals(goals, 'all').map((g) => g.goal_id), ['G-4', 'G-2', 'G-1', 'G-3']);
+  assert.equal(P.defaultResultFile(goals[1]), 'x/bao-cao-de-xuat.md');
+  assert.equal(P.defaultResultFile(goals[2]), 'b.md');
+  assert.equal(P.defaultResultFile({ files: [{ path: 'a.png', viewable: false }, { path: 'c.csv', viewable: true }] }), 'c.csv');
+  assert.equal(P.defaultResultFile(goals[0]), null);
+  assert.equal(P.formatBytes(500), '500 B');
+  assert.equal(P.formatBytes(2048), '2.0 KB');
+  assert.equal(P.isMarkdownPath('a/B.MD'), true);
+});
