@@ -34,7 +34,7 @@ function seedStatuses({ store, bus }) {
 }
 
 export async function createBackend({
-  root, dataDir, officeDir, host = '127.0.0.1', port = 4317, demo = false, mapHook = null, demoIntervalMs = 2500,
+  root, dataDir, officeDir, workspaceDir = root ? join(root, 'workspace') : null, host = '127.0.0.1', port = 4317, demo = false, mapHook = null, demoIntervalMs = 2500,
 }) {
   if (host !== '127.0.0.1') throw new Error('Backend chỉ được nghe 127.0.0.1');
   mkdirSync(dataDir, { recursive: true });
@@ -46,7 +46,7 @@ export async function createBackend({
   // Token agent (F-02): mỗi lần khởi động một giá trị mới, chỉ trong bộ nhớ, không ghi đĩa.
   const agentToken = randomBytes(32).toString('hex');
   const backend = { store, bus, token, agentToken, port, start: null, stop: null };
-  const http = createHttpServer({ backend, officeDir, mapHook });
+  const http = createHttpServer({ backend, officeDir, mapHook, workspaceDir });
   let stopDemo = null;
 
   backend.start = () => new Promise((ok, fail) => {

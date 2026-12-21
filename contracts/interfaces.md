@@ -170,6 +170,8 @@ Mọi thứ ở mục 1 đến 5 giữ nguyên. Phần dưới chỉ **thêm**; 
 | `GET /api/kpi?days=` | xem 6.4 |
 | `GET /api/memory/:agent_id` | `{ agent_id, text }` |
 | `PUT /api/memory/:agent_id` `{ text }` | thay ghi nhớ |
+| `GET /api/results` | Chỉ token Chủ tịch. `{ max_file_bytes, goals: [{ goal_id, text, status, summary, created_at, updated_at, tasks: [{ id, title, department, status, qa_verdict, deliverables }], files: [{ path, size, mtime, viewable }], truncated }] }`; `files` là file trong `workspace/<goal_id>/`, bỏ đoạn bắt đầu bằng `.` và symlink, tối đa 300 |
+| `GET /api/results/file?goal_id=&path=` | Chỉ token Chủ tịch, chỉ đọc. `{ goal_id, path, size, mtime, text }`. `path` tương đối, dùng `/`; 400 sai tham số, 403 đường dẫn bị chặn (`..`, tuyệt đối, `\`, `:`, đoạn bắt đầu bằng `.`, symlink/junction), 404 không có, 413 quá 512 KB, 415 không phải văn bản UTF-8 hoặc đuôi không trong danh sách |
 | `POST /api/roster/agents` `{ agent_id, department, display_name, title?, color?, desk?, model? }` | thêm nhân viên → `201` roster hiệu lực |
 | `PATCH /api/roster/agents/:agent_id` `{ display_name?, title?, color?, desk?, model?, enabled? }` | sửa / cho nghỉ |
 

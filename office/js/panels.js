@@ -26,9 +26,9 @@ async function errText(err) { return err?.serverMessage || err?.message || 'Lỗ
 
 export function createPanels({ api, getState, scene, isMock }) {
   const R = {}; // vùng của từng bảng
-  const names = ['assign', 'kanban', 'logs', 'hr', 'kpi', 'memory', 'quota'];
+  const names = ['assign', 'kanban', 'logs', 'hr', 'kpi', 'memory', 'quota', 'results'];
   for (const n of names) R[n] = document.getElementById('p-' + n);
-  const state = { logs: [], logFilter: { task_id: '', agent_id: '' }, hrEdit: null, assignPrefill: null, memAgent: '', kpiDays: 7, kanbanDept: '' };
+  const state = { logs: [], logFilter: { task_id: '', agent_id: '' }, hrEdit: null, assignPrefill: null, memAgent: '', kpiDays: 7, kanbanDept: '', res: { goals: [], filter: 'done', goal: '', path: '', file: null, error: '', loading: false } };
   let openName = null;
 
   // --- đóng/mở: chỉ một bảng một lúc (kể cả bảng Chờ duyệt và Mục tiêu có sẵn) ---
@@ -49,6 +49,7 @@ export function createPanels({ api, getState, scene, isMock }) {
     else if (openName === 'memory') renderMemory();
     else if (openName === 'quota') renderQuota();
     else if (openName === 'assign') renderAssign();
+    else if (openName === 'results') loadResults();
   }
   const isOpen = (n) => openName === n;
 
@@ -292,6 +293,86 @@ export function createPanels({ api, getState, scene, isMock }) {
     box.append(...rows.flat().filter(Boolean));
   }
 
+  // --- 8. Kết quả: xem file đầu ra ngay trên web ---
+  async function loadResults() {
+    const r = state.res;
+    r.loading = true; renderResults();
+    try {
+      r.goals = (await call('/api/results')).goals ?? []; r.error = '';
+      const list = P.sortResultGoals(r.goals, r.filter);
+      if (!list.some((g) => g.goal_id === r.goal)) { r.goal = list[0]?.goal_id ?? ''; r.path = ''; r.file = null; }
+      const g = r.goals.find((x) => x.goal_id === r.goal);
+      if (g && !r.path) { const f = P.defaultResultFile(g); if (f) { r.loading = false; return openResultFile(g.goal_id, f); } }
+    } catch (err) { r.error = await errText(err); }
+    r.loading = false; renderResults();
+  }
+  async function openResultFile(goalId, path) {
+    const r = state.res;
+    r.goal = goalId; r.path = path; r.file = null; r.error = '';
+    renderResults();
+    try {
+      const f = await call(`/api/results/file?goal_id=${encodeURIComponent(goalId)}&path=${encodeURIComponent(path)}`);
+      if (r.goal === goalId && r.path === path) r.file = f;
+    } catch (err) { if (r.path === path) r.error = await errText(err); }
+    renderResults();
+  }
+  function inl(parts) {
+    return parts.map((x) => x.t === 'b' ? h('strong', { text: x.text }) : x.t === 'i' ? h('em', { text: x.text }) : x.t === 'code' ? h('code', { text: x.text })
+      : x.t === 'link' ? h('a', { href: x.href, target: '_blank', rel: 'noopener noreferrer', text: x.text }) : document.createTextNode(x.text));
+  }
+  function mdView(text) {
+    const out = h('div', { class: 'md' });
+    for (const b of P.parseMarkdown(text)) {
+      if (b.t === 'h') out.append(h('h' + Math.min(6, b.level + 1), {}, inl(b.inl)));
+      else if (b.t === 'p') out.append(h('p', {}, inl(b.inl)));
+      else if (b.t === 'quote') out.append(h('blockquote', {}, inl(b.inl)));
+      else if (b.t === 'hr') out.append(h('hr'));
+      else if (b.t === 'code') out.append(h('pre', {}, h('code', { text: b.text })));
+      else if (b.t === 'ul' || b.t === 'ol') out.append(h(b.t, {}, b.items.map((it) => h('li', { style: it.depth ? `margin-left:${it.depth * 18}px` : '' }, it.check === null ? null : (it.check ? '☑ ' : '☐ '), inl(it.inl)))));
+      else if (b.t === 'table') out.append(h('div', { class: 'mdt' }, h('table', {}, h('thead', {}, h('tr', {}, b.head.map((c) => h('th', {}, inl(c))))), h('tbody', {}, b.rows.map((row) => h('tr', {}, row.map((c) => h('td', {}, inl(c)))))))));
+    }
+    return out;
+  }
+  function renderResults() {
+    if (!isOpen('results')) return;
+    const r = state.res;
+    // Giữ vị trí cuộn khi vẽ lại (sự kiện mục tiêu tới trong lúc đang đọc).
+    const keep = { side: R.results.querySelector('.rside')?.scrollTop ?? 0, view: R.results.querySelector('.rview')?.scrollTop ?? 0, path: R.results.querySelector('.rview')?.dataset.path };
+    const box = clear(R.results);
+    const filt = h('select', { onchange: (e) => { r.filter = e.target.value; r.goal = ''; r.path = ''; r.file = null; loadResults(); } },
+      option('done', 'Mục tiêu đã xong / có file', r.filter === 'done'), option('all', 'Mọi mục tiêu', r.filter === 'all'));
+    box.append(h('h3', {}, 'Kết quả ', filt, ' ', h('button', { type: 'button', class: 'mini', text: 'Tải lại', onclick: () => loadResults() })));
+    const goals = P.sortResultGoals(r.goals, r.filter);
+    const side = h('div', { class: 'rside' });
+    if (r.loading && !r.goals.length) side.append(h('div', { class: 'muted', text: 'Đang tải…' }));
+    else if (!goals.length) side.append(h('div', { class: 'muted', text: 'Chưa có mục tiêu nào có kết quả.' }));
+    for (const g of goals) {
+      const on = g.goal_id === r.goal;
+      side.append(h('div', { class: 'rgoal' + (on ? ' on' : ''), title: g.text, onclick: () => { if (on) return; r.goal = g.goal_id; r.path = ''; r.file = null; const f = P.defaultResultFile(g); if (f) openResultFile(g.goal_id, f); else renderResults(); } },
+        h('b', { text: g.text || g.goal_id }), h('small', { text: `${g.goal_id} · ${P.GOAL_STATUS_LABELS[g.status] ?? g.status} · ${g.files.length} file` })));
+      if (!on) continue;
+      if (!g.files.length) side.append(h('div', { class: 'muted rfile', text: 'Chưa có file đầu ra.' }));
+      for (const f of g.files) {
+        side.append(h('div', { class: 'rfile' + (f.path === r.path ? ' on' : '') + (f.viewable ? '' : ' off'), title: f.viewable ? f.path : 'Không xem được trên web (không phải văn bản, hoặc quá lớn)',
+          onclick: () => { if (f.viewable) openResultFile(g.goal_id, f.path); } }, h('span', { text: f.path }), h('small', { text: P.formatBytes(f.size) })));
+      }
+      if (g.truncated) side.append(h('div', { class: 'muted rfile', text: 'Còn file khác, chỉ hiện một phần.' }));
+      const tasks = g.tasks.filter((t) => t.status === 'done' || t.qa_verdict);
+      if (tasks.length) side.append(h('div', { class: 'muted rtasks', text: 'Việc: ' + tasks.map((t) => `${t.id} ${t.title}${t.qa_verdict ? ` (QA: ${t.qa_verdict === 'pass' ? 'đạt' : 'không đạt'})` : ''}`).join(' · ') }));
+    }
+    const view = h('div', { class: 'rview' });
+    if (r.error) view.append(h('div', { class: 'pmsg err', text: r.error }));
+    else if (r.file) {
+      view.append(h('div', { class: 'rhead' }, h('b', { text: r.file.path }), h('small', { text: ` ${P.formatBytes(r.file.size)} · ${P.formatClock(r.file.mtime)}` })));
+      view.append(P.isMarkdownPath(r.file.path) ? mdView(r.file.text) : h('pre', { class: 'rtext', text: r.file.text }));
+    } else if (r.path) view.append(h('div', { class: 'muted', text: 'Đang mở…' }));
+    else view.append(h('div', { class: 'muted', text: 'Chọn một file bên trái để xem.' }));
+    view.dataset.path = r.file ? `${r.goal}/${r.file.path}` : '';
+    box.append(h('div', { class: 'rwrap' }, side, view));
+    side.scrollTop = keep.side;
+    if (keep.path && keep.path === view.dataset.path) view.scrollTop = keep.view;
+  }
+
   // --- nối với main.js ---
   for (const b of document.querySelectorAll('.tb[data-panel]')) b.addEventListener('click', () => open(b.dataset.panel));
   document.getElementById('quota-chip').addEventListener('click', () => open('quota'));
@@ -307,6 +388,7 @@ export function createPanels({ api, getState, scene, isMock }) {
       if (isOpen('hr') && (!type || type === 'roster' || type === 'snapshot')) renderHr();
       if (isOpen('quota') && (!type || type === 'usage' || type === 'task' || type === 'snapshot')) renderQuota();
       if (isOpen('assign') && type === 'roster') renderAssign();
+      if (isOpen('results') && (type === 'goal' || type === 'snapshot')) loadResults();
     },
     onLog,
     async onConnect() { if (isOpen('logs')) loadLogs(); },

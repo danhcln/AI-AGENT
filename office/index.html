@@ -81,6 +81,21 @@
   .mem { width:100%; margin-top:8px; font-family:Consolas,monospace; }
   .meter { height:10px; background:#e2e8f0; border-radius:5px; overflow:hidden; margin:6px 0; } .meter i { display:block; height:100%; } .meter i.ok { background:#16a34a; } .meter i.warn { background:#f59e0b; } .meter i.full { background:#ef4444; }
   .qrow { display:flex; justify-content:space-between; font-size:13px; padding:3px 0; border-top:1px solid var(--line); }
+  /* Kết quả: danh sách mục tiêu/file bên trái, nội dung bên phải. Nội dung đặt bằng textContent (không innerHTML). */
+  .rwrap { display:flex; gap:10px; align-items:stretch; height:min(640px,calc(100vh - 230px)); }
+  .rside { flex:0 0 300px; overflow:auto; border-right:1px solid var(--line); padding-right:8px; }
+  .rgoal { padding:6px 8px; border-radius:8px; cursor:pointer; margin-bottom:4px; } .rgoal:hover { background:rgba(226,232,240,.8); } .rgoal.on { background:#e0e7ff; }
+  .rgoal b { display:block; font-size:12px; word-break:break-word; } .rgoal small { font-size:10px; color:var(--sub); }
+  .rfile { display:flex; justify-content:space-between; gap:6px; font-size:12px; padding:3px 8px 3px 18px; cursor:pointer; border-radius:6px; word-break:break-all; } .rfile:hover { background:#f1f5f9; } .rfile.on { background:#3366cc; color:#fff; } .rfile.on small { color:#dbeafe; } .rfile.off { opacity:.5; cursor:default; } .rfile small { color:var(--sub); white-space:nowrap; }
+  .rtasks { font-size:11px; padding:4px 8px 8px 18px; }
+  .rview { flex:1; overflow:auto; background:#fff; border:1px solid var(--line); border-radius:8px; padding:10px 16px; min-width:0; }
+  .rhead { font-size:12px; color:var(--sub); border-bottom:1px solid var(--line); padding-bottom:6px; margin-bottom:6px; } .rhead b { color:var(--ink); }
+  .rtext { white-space:pre-wrap; word-break:break-word; font:12px/1.5 Consolas,monospace; margin:0; }
+  .md { font-size:14px; line-height:1.6; color:var(--ink); } .md h2 { font-size:20px; margin:14px 0 6px; } .md h3 { font-size:17px; margin:12px 0 6px; } .md h4, .md h5, .md h6, .md h7 { font-size:14px; margin:10px 0 4px; color:var(--ink); text-transform:none; letter-spacing:0; }
+  .md p { margin:6px 0; } .md ul, .md ol { margin:6px 0; padding-left:22px; } .md blockquote { margin:6px 0; padding:4px 10px; border-left:3px solid #94a3b8; color:var(--sub); }
+  .md code { font-family:Consolas,monospace; font-size:12px; background:#f1f5f9; padding:1px 4px; border-radius:4px; } .md pre { background:#0f172a; color:#e2e8f0; padding:8px 10px; border-radius:8px; overflow:auto; } .md pre code { background:none; color:inherit; padding:0; }
+  .mdt { overflow-x:auto; } .md table { border-collapse:collapse; font-size:13px; margin:8px 0; } .md th, .md td { border:1px solid var(--line); padding:4px 8px; text-align:left; vertical-align:top; } .md th { background:#f1f5f9; }
+  @media (max-width:760px) { .rwrap { flex-direction:column; height:auto; } .rside { flex:none; max-height:220px; border-right:0; } }
   .vp-room { pointer-events:auto; cursor:pointer; } .vp-room:hover { background:#fff; outline:1px solid #3366cc; }
   @media (max-width:760px) { .top { flex-wrap:wrap; } .sum { display:none; } }
 </style>
@@ -98,6 +113,7 @@
   <button class="tb" data-panel="hr">Nhân sự</button>
   <button class="tb" data-panel="kpi">KPI</button>
   <button class="tb" data-panel="memory">Bộ nhớ</button>
+  <button class="tb" data-panel="results">Kết quả</button>
   <button class="tb" id="btn-goal">Mục tiêu</button>
   <button class="tb" id="btn-ap">Chờ duyệt<b id="apcount"></b></button>
 </div>
@@ -114,6 +130,7 @@
 <div class="panel mid" id="p-kpi"></div>
 <div class="panel mid" id="p-memory"></div>
 <div class="panel mid" id="p-quota"></div>
+<div class="panel wide" id="p-results"></div>
 <div class="dock"><div id="detail" hidden></div><div id="chips"></div></div>
 <script type="module" src="js/main.js"></script>
 </body>

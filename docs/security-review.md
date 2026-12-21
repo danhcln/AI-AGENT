@@ -211,3 +211,15 @@ Phạm vi: mã mới của #43 (Backend P4, `backend/server.mjs`, `backend/store
 3. Architect quyết F-19 (đổi §6.2), rồi Backend thêm `running`/`qa_review` vào `CANCELLABLE`.
 
 Sau mỗi PR, bỏ `todo` của bài tương ứng trong `tests/security/p4-*.test.mjs` và chạy `npm test`.
+
+## 6. Ghi chú bảo mật: bảng Kết quả (2026-12-21)
+
+Route mới `GET /api/results` và `GET /api/results/file` (`backend/results.mjs`) cho Chủ tịch đọc file đầu ra ngay trên web. Đây là route đọc file đầu tiên ngoài `office/`, nên được khóa như sau:
+- Chỉ token Chủ tịch: token agent nhận 403 (không nằm trong `AGENT_ROUTES`), thiếu token 401. Chỉ `GET`, không ghi gì.
+- Chỉ trong `<root>/workspace/<goal_id>/`: `goal_id` phải đúng mẫu `G-YYYYMMDD-NN` **và** có trong store; `data/` (token, approvals, bộ nhớ) và mã công ty nằm ngoài nên không tới được.
+- `path` bị từ chối nếu tuyệt đối, có `\`, `:` (ổ đĩa, luồng ADS của NTFS), `\0`, đoạn rỗng, `.`/`..`, đoạn bắt đầu bằng `.` (`.git`, `.claude`, `.orchestrator`, `.env`) hoặc kết thúc bằng dấu chấm/khoảng trắng (Windows tự cắt).
+- Không đi qua symlink/junction ở bất kỳ đoạn nào (`lstat` từng đoạn), kể cả thư mục mục tiêu; sau đó `realpath` phải nằm trong thư mục mục tiêu thật.
+- Chỉ đuôi văn bản trong danh sách; tên chứa `token`/`secret`/`credential`/`password` bị từ chối; tối đa 512 KB; có byte 0 hoặc không phải UTF-8 thì 415.
+- Nội dung trả trong JSON (`cache-control: no-store`, `nosniff`); giao diện vẽ markdown bằng `textContent` (không `innerHTML`), chỉ liên kết `http(s)` mới bấm được (`rel="noopener noreferrer"`), CSP cũ vẫn chặn script lạ.
+- Kiểm thử: `backend/test/results.test.mjs` (path traversal, mã hóa `%2F`, `\`, ổ đĩa, ADS, file ẩn, symlink file/thư mục/thư mục mục tiêu, nhị phân, quá lớn, token agent).
+- Rủi ro còn lại (Thấp): file agent tự viết có thể chứa bí mật dưới tên thường; Chủ tịch là người duy nhất đọc được, như khi mở thư mục trên đĩa. Có cửa sổ TOCTOU nhỏ giữa kiểm tra và đọc nếu agent đang chạy đổi file thành symlink cùng lúc; agent đã bị guard giới hạn trong thư mục làm việc và route chỉ đọc nên chấp nhận.

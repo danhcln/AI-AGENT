@@ -34,6 +34,7 @@ Script kiểm Node, `claude`, cảnh báo nếu có `ANTHROPIC_API_KEY`, rồi m
 | **Nhân sự** | Thêm nhân viên vào một phòng, đổi tên, chức danh, màu, model (haiku/sonnet/opus); cho nghỉ hoặc đi làm lại. Việc của người nghỉ chuyển cho trưởng phòng |
 | **KPI** | 7 hoặc 30 ngày: việc xong, lỗi, làm lại, tỷ lệ đạt QA, thời gian trung bình, theo phòng và theo agent |
 | **Bộ nhớ** | Ghi nhớ của từng agent (tối đa 8 KB). Mỗi việc xong tự thêm một dòng; lượt sau agent đọc lại. Sửa hoặc xóa được |
+| **Kết quả** | Xem ngay trên web file đầu ra của từng mục tiêu (thư mục `workspace\<mã mục tiêu>\`): chọn mục tiêu bên trái, bấm file để đọc; file `.md` hiện thành văn bản dễ đọc, file văn bản khác hiện nguyên dạng. Chỉ đọc, tối đa 512 KB mỗi file |
 | **Mục tiêu** | Giao mục tiêu lớn cho CEO; CEO chia 3 đến 5 việc cho các phòng, có thứ tự phụ thuộc |
 | **Chờ duyệt** | Hành động rủi ro (push, xóa hàng loạt, gửi dữ liệu ra ngoài...) chờ Chủ tịch bấm Duyệt hoặc Từ chối. Mỗi lần push chỉ hỏi một lần |
 

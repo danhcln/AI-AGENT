@@ -6,6 +6,7 @@ import { existsSync, realpathSync, statSync, createReadStream } from 'node:fs';
 import { extname, join, resolve, sep } from 'node:path';
 import { fingerprint } from '../contracts/index.mjs';
 import { StoreError } from './store.mjs';
+import { createResults } from './results.mjs';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -55,8 +56,9 @@ class HttpError extends Error {
   }
 }
 
-export function createHttpServer({ backend, officeDir, mapHook }) {
+export function createHttpServer({ backend, officeDir, mapHook, workspaceDir = null }) {
   const { store, bus } = backend;
+  const results = workspaceDir ? createResults({ workspaceDir, store }) : null;
   const sseClients = new Set();
   const sockets = new Set();
   const officeReal = existsSync(officeDir) ? realpathSync(officeDir) : null;
@@ -221,6 +223,15 @@ export function createHttpServer({ backend, officeDir, mapHook }) {
         task_id: url.searchParams.get('task_id') || undefined, agent_id: url.searchParams.get('agent_id') || undefined,
         limit: lim === null ? undefined : Number(lim),
       }));
+    }
+    // Kết quả (chỉ đọc, chỉ token Chủ tịch: token agent đã bị chặn ở trên). Xem backend/results.mjs.
+    if (pathname === '/api/results' && m === 'GET') {
+      if (!results) throw new HttpError(404, 'Không có thư mục workspace');
+      return sendJson(res, 200, results.list());
+    }
+    if (pathname === '/api/results/file' && m === 'GET') {
+      if (!results) throw new HttpError(404, 'Không có thư mục workspace');
+      return sendJson(res, 200, results.read(url.searchParams.get('goal_id'), url.searchParams.get('path')));
     }
     if (pathname === '/api/usage' && m === 'GET') return sendJson(res, 200, store.getUsage());
     if (pathname === '/api/kpi' && m === 'GET') {
