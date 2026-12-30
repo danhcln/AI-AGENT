@@ -28,7 +28,8 @@ Stdout là đúng một đối tượng JSON UTF-8 (không BOM), mã thoát 0 c�
 
 - `scan`: số hàng đã thấy, số hàng có nhãn giờ trong khoảng, đã xem tới hết phần cần xem chưa, nhãn có đang chưa gắn cho chat nào không (`empty_label`). `chats` rỗng mà `scan` không xác nhận thì Bi báo đọc hụt, không nói là không có tin.
 - `from`: `me` hoặc tên người gửi. `kind`: `text|image|sticker|file|link|call|other`. `time` có thể `null`.
-- Lỗi: `{"ok":false,"error":"<mã>","message":"..."}` với mã `ZALO_NOT_RUNNING|ZALO_LOCKED|LABEL_NOT_FOUND|USER_BUSY|UNKNOWN_LAYOUT|INTERNAL`.
+- Lỗi: `{"ok":false,"error":"<mã>","message":"..."}` với mã `ZALO_NOT_RUNNING|ZALO_HIDDEN|ZALO_LOADING|ZALO_LOCKED|NOT_IN_CHATS|LABEL_NOT_FOUND|USER_BUSY|UNKNOWN_LAYOUT|INTERNAL`. `message` chỉ mô tả kỹ thuật, không chứa tên người hay nội dung.
+- Zalo vừa mở thì bộ đọc chờ tối đa 25 giây (`ZALO_LOADING` nếu quá hạn). `ZALO_HIDDEN`: có tiến trình nhưng không có cửa sổ. `NOT_IN_CHATS`: đang ở mục khác nên không có danh sách chat, hoặc ô tìm kiếm không đóng được. Ô tìm kiếm đang mở thì bộ đọc bấm nút Đóng của nó (mất chữ đang tìm).
 
 Quy tắc: chỉ đọc. Không gõ vào ô chat, không gửi, không thả cảm xúc, không gọi, không đổi nhãn, không bấm link. Xong thì bỏ lọc, trả cửa sổ trước đó và trạng thái thu nhỏ về như cũ.
 

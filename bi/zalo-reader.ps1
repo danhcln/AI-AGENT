@@ -1,5 +1,5 @@
 ﻿# Bộ đọc app Zalo cho Bi: CHỈ ĐỌC, qua Windows UI Automation. Hợp đồng JSON: bi/README.md.
-# Không dùng chuột. Chỉ gọi Invoke lên bốn loại phần tử: hàng chat, nút lọc "Phân loại", mục nhãn trong menu lọc, tab Tất cả/Chưa đọc.
+# Không dùng chuột. Chỉ gọi Invoke lên năm loại phần tử: hàng chat, nút lọc "Phân loại", mục nhãn trong menu lọc, tab Tất cả/Chưa đọc, nút Đóng của ô tìm kiếm.
 # Không gửi phím nào ngoài Escape (chỉ để đóng menu lọc, khi Zalo đang ở trước).
 param(
   [string]$Label = '',
@@ -13,6 +13,9 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $BudgetSec = 110            # zalo.mjs dừng ở 150 giây; phải còn thời gian để bỏ lọc
+$ReadySec = 25              # hạn chờ Zalo tải xong, tính từ lúc bộ đọc chạy
+$SettleSec = 3              # màn hình đăng nhập hay mục khác phải đứng yên ngần này giây mới tin
+$FreshSec = 90              # Zalo mở chưa quá ngần này giây thì coi là còn đang tải
 $MaxMessages = 120
 $warnings = New-Object Collections.ArrayList
 
@@ -189,12 +192,12 @@ function Wait-Idle([int]$need, [int]$limit = 10000) {
   }
 }
 # Cổng duy nhất để bấm. $kind quyết định class được phép; phần tử được đọc lại ngay trước khi bấm.
-$Allowed = @{ row = '\bconv-item\b.*\bconv-rel\b'; label = '^zmenu-item\s.*--NORMAL'; open = '\bfa-icon-solid-down\b'; clear = '\bfa-solid-close close\b'; tab = '\btab-item\b' }
+$Allowed = @{ row = '\bconv-item\b.*\bconv-rel\b'; label = '^zmenu-item\s.*--NORMAL'; open = '\bfa-icon-solid-down\b'; clear = '\bfa-solid-close close\b'; tab = '\btab-item\b'; search = '\bz--btn--v2\b.*\bbtn-tertiary-neutral\b.*\bgrid-item\b' }
 function Invoke-Safe($node, [string]$kind, [switch]$Cleanup) {
   if ($node.El.Current.ClassName -cnotmatch $Allowed[$kind]) { Stop-With 'UNKNOWN_LAYOUT' "Phần tử đã đổi trước khi bấm ($kind)." }
   $pattern = $node.El.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
   # Lúc dọn dẹp vẫn phải bỏ được bộ lọc, nên hết 10 giây thì bấm luôn.
-  $need = 1000; if ($kind -eq 'row') { $need = 5000 }
+  $need = 1000; if ($kind -eq 'row') { $need = 5000 } elseif ($kind -eq 'search') { $need = 2000 }
   if ($Cleanup) { [void](Wait-Idle $need) } elseif (!(Wait-Idle $need)) { Stop-With 'USER_BUSY' 'Người dùng đang thao tác.' }
   [BiWin]::MarkClick(); $pattern.Invoke(); [BiWin]::MarkClick()
 }
@@ -248,10 +251,14 @@ function Wait-List([string]$before, [string]$want = '') {
 function Set-Label([string]$name, [switch]$Cleanup) {
   $s = Get-Snap; $before = Get-ListState $s
   if (!@(Get-MenuItems $s).Count) {
-    $f = Get-Filter $s; if (!$f.open) { Stop-With 'UNKNOWN_LAYOUT' 'Không thấy nút mở menu Phân loại.' }
-    Invoke-Safe $f.open 'open' -Cleanup:$Cleanup
+    # Zalo vừa tải xong có thể vẽ lại đúng lúc bấm: menu chưa mở thì bấm lại một lần.
+    for ($try = 0; $try -lt 2 -and !@(Get-MenuItems (Get-Snap)).Count; $try++) {
+      $f = Get-Filter (Get-Snap); if (!$f.open) { Stop-With 'UNKNOWN_LAYOUT' 'Không thấy nút mở menu Phân loại.' }
+      Invoke-Safe $f.open 'open' -Cleanup:$Cleanup
+      [void](Wait-Until { @(Get-MenuItems (Get-Snap)).Count })
+    }
   }
-  if (!(Wait-Until { @(Get-MenuItems (Get-Snap)).Count })) { Stop-With 'UNKNOWN_LAYOUT' 'Menu Phân loại không mở.' }
+  if (!@(Get-MenuItems (Get-Snap)).Count) { Stop-With 'UNKNOWN_LAYOUT' 'Menu Phân loại không mở.' }
   $want = $name.Normalize('FormC').Trim()
   $item = Get-MenuItems (Get-Snap) | Where-Object { $_.name.Normalize('FormC') -eq $want } | Select-Object -First 1
   if (!$item) { Stop-With 'LABEL_NOT_FOUND' 'Không có nhãn này trong Phân loại.' }
@@ -266,6 +273,75 @@ function Set-Tab([string]$name, [switch]$Cleanup) {
   if (!$t) { return $false }
   if (!$t.on) { Invoke-Safe $t.node 'tab' -Cleanup:$Cleanup }
   [bool](Wait-Until { Get-Tabs (Get-Snap) | Where-Object { $_.on -and $_.name -eq $name } })
+}
+
+# ---- Chờ Zalo sẵn sàng ----
+# Zalo vừa mở thì cửa sổ, cây trợ năng và danh sách chat hiện dần; ở Danh bạ, Cloud... thì không có danh sách chat.
+# Ô tìm kiếm đang mở thì kết quả tìm che danh sách chat: danh sách còn trong cây nhưng cao 0 và không có hàng.
+# Trả 'ready', 'search', 'locked', 'other' (đang ở mục khác của thanh bên), 'no_list' (ở Tin nhắn mà chưa thấy danh sách) hoặc 'loading'.
+# Danh sách trống (tab Chưa đọc không còn tin, nhãn chưa gắn cho ai) không có conversationList nhưng vẫn là sẵn sàng.
+function Get-Stage($s) {
+  foreach ($n in (Find-Nodes $s '' '^searchResultList$')) { if ($n.Bottom -gt $n.Top) { return 'search' } }
+  if ((Get-ListState $s) -and (Find-Node $s '\blabel-filter-preview\b') -and (Get-Tabs $s | Where-Object on)) { return 'ready' }
+  if (($s | Where-Object { $_.IsPassword }) -or (Find-Node $s '(?i)lock-?screen|app-?lock|login|qr-?code')) { return 'locked' }
+  $nav = Find-Node $s '' '^main-tab$'; if (!$nav) { return 'loading' }
+  $on = Find-Node $s '\bleftbar-tab\b.*\bselected\b' '' $nav; if (!$on) { return 'loading' }
+  if (!(Find-Node $s '\bfa-Message_' '' $on)) { return 'other' }
+  'no_list'
+}
+# Nút Đóng của ô tìm kiếm: phải nằm trong ô tìm kiếm và mang đúng chữ đó.
+function Get-SearchClose($s) {
+  $box = Find-Node $s '' '^contact-search$'; if (!$box) { return }
+  Find-Nodes $s $Allowed.search '' $box | ForEach-Object { $_ } | Where-Object { (ConvertTo-Plain (Get-Text $s $_)) -eq 'dong' } | Select-Object -First 1
+}
+# Tuổi (giây) của tiến trình Zalo cũ nhất: biết Zalo vừa mở hay đã chạy lâu.
+function Get-ZaloAge($procs) {
+  $first = $procs | ForEach-Object { try { $_.StartTime } catch { } } | Sort-Object | Select-Object -First 1
+  if ($first) { ((Get-Date) - $first).TotalSeconds } else { [double]::MaxValue }
+}
+# Cửa sổ chính. Zalo đã chạy lâu mà không có cửa sổ là đang ẩn ở khay; vừa mở thì chờ.
+function Wait-Window {
+  while ($true) {
+    $p = @(Get-Process -Name Zalo -ErrorAction SilentlyContinue)
+    if (!$p.Count) { Stop-With 'ZALO_NOT_RUNNING' 'Zalo chưa chạy.' }
+    $h = [BiWin]::FindMain([int[]]$p.Id); if ($h -ne [IntPtr]::Zero) { return $h }
+    if ((Get-ZaloAge $p) -gt $FreshSec) { Stop-With 'ZALO_HIDDEN' 'Zalo có tiến trình nhưng không có cửa sổ nào đang hiện.' }
+    if ($clock.Elapsed.TotalSeconds -gt $ReadySec) { Stop-With 'ZALO_LOADING' 'Zalo vừa mở, chưa có cửa sổ chính.' }
+    Start-Sleep -Milliseconds 300
+  }
+}
+# Chờ tới khi hai lần chụp liền nhau đều sẵn sàng. Cửa sổ có thể bị thay lúc Zalo khởi động nên tìm lại mỗi vòng.
+function Wait-Ready($procs) {
+  $prev = ''; $since = $clock.Elapsed.TotalSeconds; $nodes = 0; $closed = $false; $fault = ''
+  while ($true) {
+    $stage = 'loading'
+    try {
+      $h = [BiWin]::FindMain([int[]]@(Get-Process -Name Zalo -ErrorAction SilentlyContinue).Id)
+      if ($h -ne [IntPtr]::Zero) {
+        if ($h -ne $script:hwnd -or !$script:root) { $script:hwnd = $h; $script:root = [Windows.Automation.AutomationElement]::FromHandle($h) }
+        $s = Get-Snap; $nodes = $s.Count; $stage = Get-Stage $s; $fault = ''
+      }
+    } catch { $script:root = $null; $fault = ', lỗi ' + $_.Exception.GetType().Name }   # cửa sổ vừa đóng hay đang vẽ lại: thử lại
+    $now = $clock.Elapsed.TotalSeconds
+    if ($stage -ne $prev) { $prev = $stage; $since = $now } elseif ($stage -eq 'ready') { return }
+    # Đóng ô tìm kiếm bị bỏ quên (chỉ mất chữ đang tìm, không mở chat nào), một lần duy nhất.
+    elseif ($stage -eq 'search' -and !$closed) {
+      $closed = $true; $since = $now; $b = Get-SearchClose $s
+      if ($b) { $script:touched = $true; Invoke-Safe $b 'search'; $since = $clock.Elapsed.TotalSeconds }
+    }
+    # Màn hình đăng nhập và mục khác có thể chỉ thoáng qua lúc khởi động: phải đứng yên $SettleSec giây.
+    if ($now - $since -ge $SettleSec) {
+      if ($stage -eq 'locked') { Stop-With 'ZALO_LOCKED' 'Zalo đang khóa hoặc chưa đăng nhập.' }
+      if ($stage -eq 'other') { Stop-With 'NOT_IN_CHATS' 'Zalo đang ở mục khác của thanh bên, không phải Tin nhắn.' }
+      if ($stage -eq 'search') { Stop-With 'NOT_IN_CHATS' 'Ô tìm kiếm của Zalo đang mở và không đóng được.' }
+    }
+    if ($now -gt $ReadySec) {
+      $age = Get-ZaloAge $procs; $what = "chặng $stage, $nodes phần tử, Zalo chạy được $([int][Math]::Min($age, 999999)) giây$fault"
+      if ($stage -eq 'no_list' -and $age -gt $FreshSec) { Stop-With 'UNKNOWN_LAYOUT' "Ở mục Tin nhắn mà không thấy danh sách trò chuyện, nút Phân loại hoặc tab ($what)." }
+      Stop-With 'ZALO_LOADING' "Zalo chưa tải xong ($what)."
+    }
+    Start-Sleep -Milliseconds 250
+  }
 }
 
 # ---- Danh sách chat ----
@@ -454,17 +530,12 @@ try {
   $procs = @(Get-Process -Name Zalo -ErrorAction SilentlyContinue)
   if (!$procs.Count) { Stop-With 'ZALO_NOT_RUNNING' 'Zalo chưa chạy.' }
   Initialize-Native
-  $script:hwnd = [BiWin]::FindMain([int[]]$procs.Id)
-  if ($script:hwnd -eq [IntPtr]::Zero) { Stop-With 'ZALO_NOT_RUNNING' 'Không thấy cửa sổ chính của Zalo.' }
+  $script:hwnd = Wait-Window
+  $procs = @(Get-Process -Name Zalo)   # Zalo vừa mở thì các tiến trình con hiện sau
   if (!(Wait-Idle 2000)) { Stop-With 'USER_BUSY' 'Người dùng đang thao tác.' }
   [BiWin]::StartGuard([int[]]$procs.Id); $wasMin = [BiWin]::IsIconic($script:hwnd)
-  $script:root = [Windows.Automation.AutomationElement]::FromHandle($script:hwnd)
   # Chromium chỉ dựng cây trợ năng sau lần hỏi đầu tiên.
-  if (!(Wait-Until { Find-Node (Get-Snap) '' '^conversationList$' } 8000)) {
-    $s = Get-Snap
-    if (($s | Where-Object { $_.IsPassword }) -or (Find-Node $s '(?i)lock-?screen|app-?lock|login|qr-?code')) { Stop-With 'ZALO_LOCKED' 'Zalo đang khóa hoặc chưa đăng nhập.' }
-    Stop-With 'UNKNOWN_LAYOUT' 'Không thấy danh sách trò chuyện (Zalo có thể đang ở tab khác).'
-  }
+  Wait-Ready $procs
   $s = Get-Snap; $touched = $true
   $o = Get-Rows $s | Where-Object selected | Select-Object -First 1; if ($o) { $origKey = $o.key }
   $before = Get-ListState $s; $f = Get-Filter $s
