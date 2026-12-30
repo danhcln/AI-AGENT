@@ -7,7 +7,9 @@ param(
   [string]$Person = '',
   [int]$MaxChats = 12,
   [switch]$PreviewOnly,
-  [switch]$SkipUnread
+  [switch]$SkipUnread,
+  [switch]$Restore,           # nội bộ: chỉ cho cửa sổ Zalo hiện lại nếu còn trong suốt, xem "Che Zalo"
+  [int]$After = 0             # nội bộ, đi với -Restore: chờ tiến trình này dừng trước
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -17,8 +19,9 @@ $ReadySec = 25              # hạn chờ Zalo tải xong, tính từ lúc bộ 
 $SettleSec = 3              # màn hình đăng nhập hay mục khác phải đứng yên ngần này giây mới tin
 $FreshSec = 90              # Zalo mở chưa quá ngần này giây thì coi là còn đang tải
 $MaxMessages = 120
-# Mở chat làm Zalo nhảy lên màn hình. Người dùng không muốn Zalo hiện lên lúc nào, nên tắt cho tới khi có cách mở chat không hiện.
-$OpenChats = $false
+# Mở chat làm Zalo bật khỏi thu nhỏ và nhảy lên trước. Người dùng không muốn Zalo hiện lên lúc nào, nên chỉ mở khi cửa sổ Zalo
+# đang trong suốt, xem "Che Zalo". $false: chỉ đọc dòng xem trước.
+$OpenChats = $true
 $warnings = New-Object Collections.ArrayList
 
 function Write-Result($obj) {
@@ -57,10 +60,86 @@ public static class BiWin {
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(PT p);
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
   static int[] pids = new int[0];
+  // ---- Che cửa sổ Zalo: trong suốt hoàn toàn. Cửa sổ Zalo vốn là loại layered nên không phải đổi kiểu cửa sổ.
+  // Độ trong ban đầu được ghi ra file trước khi đổi, để tiến trình khác trả lại được nếu bộ đọc bị dừng ngang. File chỉ có số.
+  [DllImport("user32.dll")] static extern bool GetLayeredWindowAttributes(IntPtr h, out uint key, out byte a, out uint f);
+  [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr h, uint key, byte a, uint f);
+  static readonly string veilFile = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "bi-zalo-veil.txt");
+  static readonly object veilLock = new object();
+  static volatile bool veiling; public static int Resets;
+  public static volatile bool Taken;   // người dùng tự mở Zalo trong lúc đọc: cửa sổ là của họ, không thu nhỏ lại
+  public static bool Veiled(IntPtr h) { uint k, f; byte a; return GetLayeredWindowAttributes(h, out k, out a, out f) && (f & 2) != 0 && a == 0; }
+  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
+  static readonly List<IntPtr> targets = new List<IntPtr>();
+  public static bool Veil(IntPtr h) {
+    lock (veilLock) {
+      if (own || (GetWindowLong(h, -20) & 0x80000) == 0) return false;
+      if (!targets.Contains(h)) {
+        uint k, f; byte a; if (!GetLayeredWindowAttributes(h, out k, out a, out f)) { k = 0; a = 255; f = 2; }
+        uint p; GetWindowThreadProcessId(h, out p);
+        System.IO.File.AppendAllText(veilFile, string.Join(",", new object[] { h.ToInt64(), p, k, a, f }) + "\n"); targets.Add(h);
+      }
+      veiling = true; SetLayeredWindowAttributes(h, 0, 0, 2); return Veiled(h);
+    }
+  }
+  // Vừa bật khỏi thu nhỏ thì Zalo tự đặt lại độ trong của nó: giữ liên tục, và đẩy cửa sổ xuống dưới cùng để các cửa sổ khác che nó.
+  static void Sink() { lock (veilLock) foreach (var h in targets) if (IsWindowVisible(h) && !IsIconic(h)) SetWindowPos(h, new IntPtr(1), 0, 0, 0, 0, 0x4013); }
+  static void Hold() {
+    if (!System.Threading.Monitor.TryEnter(veilLock)) return;
+    try { if (veiling) foreach (var h in targets) if (!Veiled(h) && SetLayeredWindowAttributes(h, 0, 0, 2)) { Resets++; Sink(); } } finally { System.Threading.Monitor.Exit(veilLock); }
+  }
+  // Bộ đọc đã dừng: giữ thêm một lúc vì lần bấm cuối có thể còn làm Zalo bật lên trễ.
+  public static void HoldFor(int ms) {
+    if (!System.IO.File.Exists(veilFile)) return;
+    foreach (var l in System.IO.File.ReadAllLines(veilFile)) { long n; if (long.TryParse(l.Split(',')[0], out n) && IsZalo(new IntPtr(n))) targets.Add(new IntPtr(n)); }
+    timeBeginPeriod(1); veiling = true; var w = System.Diagnostics.Stopwatch.StartNew(); while (w.ElapsedMilliseconds < ms) { Hold(); System.Threading.Thread.Sleep(2); }
+  }
+  // Thu nhỏ lại trong lúc còn trong suốt rồi mới trả độ trong.
+  public static void Unveil() {
+    lock (veilLock) {
+      veiling = false; cloaking = false; targets.Clear(); if (!System.IO.File.Exists(veilFile)) return;
+      foreach (var l in System.IO.File.ReadAllLines(veilFile)) {
+        var v = l.Split(','); long n; uint p0, k, f, p; byte a;
+        if (v.Length != 5 || !long.TryParse(v[0], out n) || !uint.TryParse(v[1], out p0) || !uint.TryParse(v[2], out k) || !byte.TryParse(v[3], out a) || !uint.TryParse(v[4], out f)) continue;
+        var h = new IntPtr(n); GetWindowThreadProcessId(h, out p); if (p != p0 || !IsZalo(h)) continue;
+        if (!Taken && IsWindowVisible(h) && !IsIconic(h)) {
+          SetLayeredWindowAttributes(h, 0, 0, 2); ShowWindow(h, 7);
+          for (int i = 0; i < 50 && !IsIconic(h); i++) System.Threading.Thread.Sleep(20);
+          System.Threading.Thread.Sleep(400);
+        }
+        SetLayeredWindowAttributes(h, k, a, f);
+      }
+      System.IO.File.Delete(veilFile);
+    }
+  }
+  // Bộ đọc tự bật Zalo: che và thu nhỏ mọi cửa sổ chính của Zalo ngay khi nó được tạo, thường là trước khi nó hiện.
+  static volatile bool cloaking;
+  public static void StartCloak() {
+    cloaking = true; timeBeginPeriod(1);
+    var th = new System.Threading.Thread(() => {
+      while (cloaking) {
+        EnumWindows((h, l) => {
+          if (!IsZalo(h)) return true;
+          var s = new StringBuilder(64); GetWindowText(h, s, 64); var t = s.ToString(); if (t != "Zalo" && !t.StartsWith("Zalo - ")) return true;
+          if (!Veiled(h)) Veil(h);
+          if (!own && IsWindowVisible(h) && !IsIconic(h)) ShowWindow(h, 7);
+          return true;
+        }, IntPtr.Zero);
+        System.Threading.Thread.Sleep(2);
+      }
+    });
+    th.IsBackground = true; th.Priority = System.Threading.ThreadPriority.AboveNormal; th.Start();
+  }
+  public static void StopCloak() { cloaking = false; }
   // Zalo có thể đưa một cửa sổ con ẩn lên trước: quy về cửa sổ gốc, và mọi cửa sổ thuộc tiến trình Zalo đều là Zalo.
   static IntPtr Root(IntPtr h) { var r = h == IntPtr.Zero ? h : GetAncestor(h, 2); return r == IntPtr.Zero ? h : r; }
   public static IntPtr Front() { return Root(GetForegroundWindow()); }
-  static bool IsZalo(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); return Array.IndexOf(pids, (int)p) >= 0; }
+  // Zalo bật sau khi bộ đọc chạy thì số tiến trình chưa có trong pids: tra theo tên, mỗi tiến trình một lần.
+  static readonly Dictionary<uint, bool> known = new Dictionary<uint, bool>();
+  static bool IsZalo(IntPtr h) {
+    uint p; GetWindowThreadProcessId(h, out p); if (p == 0) return false; if (Array.IndexOf(pids, (int)p) >= 0) return true;
+    lock (known) { bool z; if (!known.TryGetValue(p, out z)) { try { using (var q = System.Diagnostics.Process.GetProcessById((int)p)) z = q.ProcessName == "Zalo"; } catch { z = false; } known[p] = z; } return z; }
+  }
   public static bool ZaloFront() { return IsZalo(Front()); }
   public static bool UserInZalo() { return own; }
   static bool Down(int k) { return (GetAsyncKeyState(k) & 0x8000) != 0; }
@@ -93,20 +172,24 @@ public static class BiWin {
     pids = zaloPids; helper = Spawn(); timeBeginPeriod(1);
     var first = Front(); own = IsZalo(first); if (!own) back = first;
     var th = new System.Threading.Thread(() => {
-      bool held = false;
+      bool held = false, wasZ = false;
       while (true) {
         long now = clock.ElapsedMilliseconds; bool mouse = Down(1) || Down(2);
         if (mouse && !held) { PT p; GetCursorPos(out p); if (Root(WindowFromPoint(p)) != back) chose = now; }
         held = mouse;
         if (Down(91) || Down(92) || (Down(18) && Down(9))) chose = now;
-        var fg = Front();
+        if (veiling) Hold();
+        var fg = Front(); bool z = fg != IntPtr.Zero && IsZalo(fg); if (veiling && wasZ && !z && !own) Sink(); wasZ = z;
         if (fg != IntPtr.Zero && !IsZalo(fg)) { tries = 0; back = fg; own = false; }
         else if (fg != IntPtr.Zero && !own) {
           bool nearClick = now - System.Threading.Interlocked.Read(ref clicked) <= 1500;
-          if (now - chose < 1000 || (!nearClick && Idle() < 500)) own = true;
+          // Zalo tự giả một phím khi giành phía trước, nên lúc đang che không dùng Idle để đoán là người dùng.
+          if (now - chose < 1000 || (!veiling && !cloaking && !nearClick && Idle() < 500)) own = true;
           else { Steals++; GiveBack(); }
         }
-        System.Threading.Thread.Sleep(2);
+        if (own && veiling) { Taken = true; Unveil(); }
+        // Ngay sau khi mở chat thì canh sát: Zalo đặt lại độ trong khoảng 0,1-0,4 giây sau lần bấm.
+        System.Threading.Thread.Sleep(veiling && now - System.Threading.Interlocked.Read(ref clicked) < 1500 ? 0 : 2);
       }
     });
     th.IsBackground = true; th.Priority = System.Threading.ThreadPriority.AboveNormal; th.Start();
@@ -194,6 +277,39 @@ function Wait-Idle([int]$need, [int]$limit = 10000) {
     Start-Sleep -Milliseconds 20
   }
 }
+# ---- Che Zalo ----
+# Mở chat bật Zalo khỏi thu nhỏ. Cửa sổ được làm trong suốt trước khi mở chat đầu tiên; cuối lượt thu nhỏ lại rồi mới cho hiện.
+# Bộ đọc bị dừng ngang thì có ba lớp trả cửa sổ: tiến trình canh (con của bộ đọc), zalo.mjs sau khi nó dừng cả cây tiến trình,
+# và đầu lượt đọc sau. Ai trả cũng phải giữ mutex, để không cho hiện lúc một lượt khác đang che.
+function Start-Watcher {
+  $i = New-Object Diagnostics.ProcessStartInfo 'powershell.exe', "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Restore -After $PID"
+  $i.UseShellExecute = $false; $i.CreateNoWindow = $true; $i.RedirectStandardOutput = $true; $i.RedirectStandardInput = $true
+  $script:watcher = [Diagnostics.Process]::Start($i)
+}
+function Invoke-Restore {
+  Initialize-Native
+  if ($After) {
+    [Console]::Out.WriteLine('ready')
+    $p = Get-Process -Id $After -ErrorAction SilentlyContinue
+    if ($p) { [void]$p.WaitForExit(180000) }
+    $late = $true
+  }
+  $m = New-Object Threading.Mutex $false, 'BiZaloVeil'
+  try { $got = $m.WaitOne(0) } catch [Threading.AbandonedMutexException] { $got = $true }
+  if ($got) { if ($late) { [BiWin]::HoldFor(700) }; [BiWin]::Unveil(); $m.ReleaseMutex() }
+}
+# Che được chỉ khi tiến trình canh đã sẵn sàng.
+function Wait-Watcher {
+  if (!$script:watcher) { Start-Watcher }
+  if (!$script:watchReady) { $script:watchReady = $script:watcher.StandardOutput.ReadLineAsync() }
+  $script:watchReady.Wait(10000) -and $script:watchReady.Result -eq 'ready'
+}
+function Enter-Veil {
+  if ([BiWin]::UserInZalo() -or [BiWin]::Taken) { Stop-With 'USER_BUSY' 'Người dùng đang xem Zalo.' }
+  if ([BiWin]::Veiled($script:hwnd)) { return }
+  if (!(Wait-Watcher) -or ![BiWin]::Veil($script:hwnd)) { Stop-With 'NO_VEIL' 'Không che được cửa sổ Zalo.' }
+  Start-Sleep -Milliseconds 60
+}
 # Cổng duy nhất để bấm. $kind quyết định class được phép; phần tử được đọc lại ngay trước khi bấm.
 $Allowed = @{ row = '\bconv-item\b.*\bconv-rel\b'; label = '^zmenu-item\s.*--NORMAL'; open = '\bfa-icon-solid-down\b'; clear = '\bfa-solid-close close\b'; tab = '\btab-item\b'; search = '\bz--btn--v2\b.*\bbtn-tertiary-neutral\b.*\bgrid-item\b' }
 function Invoke-Safe($node, [string]$kind, [switch]$Cleanup) {
@@ -205,7 +321,8 @@ function Invoke-Safe($node, [string]$kind, [switch]$Cleanup) {
   # Zalo mở phía sau thì bấm gì, kể cả nút lọc, cũng làm nó nhảy lên trên cửa sổ của người dùng (đo được 50-70 ms).
   # Đang thu nhỏ thì các nút lọc không làm nó hiện. Vì vậy chỉ bấm khi Zalo thu nhỏ, hoặc khi người dùng đang ở trong Zalo.
   # Zalo đang mở phía sau thì thu nhỏ nó (không kích hoạt) rồi mới bấm, và để thu nhỏ luôn: hiện lại sẽ làm nó đè lên cửa sổ khác.
-  if (!$Cleanup -and ![BiWin]::IsIconic($script:hwnd) -and ![BiWin]::UserInZalo()) {
+  if ($kind -eq 'row') { Enter-Veil }
+  elseif (!$Cleanup -and ![BiWin]::IsIconic($script:hwnd) -and ![BiWin]::UserInZalo() -and ![BiWin]::Veiled($script:hwnd)) {
     [void][BiWin]::ShowWindow($script:hwnd, 7)
     if (!(Wait-Until { [BiWin]::IsIconic($script:hwnd) } 1500)) { Stop-With 'ZALO_OPEN' 'Zalo đang mở phía sau và không thu nhỏ được.' }
     Start-Sleep -Milliseconds 400
@@ -310,13 +427,39 @@ function Get-ZaloAge($procs) {
   $first = $procs | ForEach-Object { try { $_.StartTime } catch { } } | Sort-Object | Select-Object -First 1
   if ($first) { ((Get-Date) - $first).TotalSeconds } else { [double]::MaxValue }
 }
+# ---- Tự bật Zalo ----
+# Đường dẫn lấy từ lối tắt trong Start Menu, không có thì từ mục gỡ cài đặt trong registry (chỉ đọc).
+function Get-ZaloPath {
+  $found = @()
+  try {
+    $sh = New-Object -ComObject WScript.Shell
+    $found += foreach ($d in 'Programs', 'CommonPrograms') { $l = Join-Path ([Environment]::GetFolderPath($d)) 'Zalo.lnk'; if (Test-Path -LiteralPath $l) { $sh.CreateShortcut($l).TargetPath } }
+  } catch { }
+  $keys = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+  $found += Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'Zalo*' -and $_.DisplayIcon } | ForEach-Object { ($_.DisplayIcon -replace ',-?\d+$', '').Trim('"') }
+  $found | Where-Object { $_ -and (Split-Path $_ -Leaf) -eq 'Zalo.exe' -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+}
+function Open-Zalo([string]$path) {
+  $i = New-Object Diagnostics.ProcessStartInfo $path; $i.UseShellExecute = $true; $i.WindowStyle = 'Minimized'
+  [void][Diagnostics.Process]::Start($i)
+}
+# Zalo chưa chạy, hoặc chạy ẩn ở khay (chạy lại file thì Zalo tự hiện cửa sổ cũ). Cửa sổ bị che và thu nhỏ từ lúc được tạo.
+function Start-Zalo([string]$code, [string]$message) {
+  $path = Get-ZaloPath; if (!$path) { Stop-With $code $message }
+  if (!(Wait-Watcher)) { Stop-With $code 'Tiến trình canh không chạy nên không tự bật Zalo.' }
+  $script:launched = $true; $script:ReadySec = $clock.Elapsed.TotalSeconds + 60; $script:SettleSec = 8
+  [BiWin]::StartCloak()
+  Open-Zalo $path
+}
 # Cửa sổ chính. Zalo đã chạy lâu mà không có cửa sổ là đang ẩn ở khay; vừa mở thì chờ.
 function Wait-Window {
   while ($true) {
     $p = @(Get-Process -Name Zalo -ErrorAction SilentlyContinue)
-    if (!$p.Count) { Stop-With 'ZALO_NOT_RUNNING' 'Zalo chưa chạy.' }
-    $h = [BiWin]::FindMain([int[]]$p.Id); if ($h -ne [IntPtr]::Zero) { return $h }
-    if ((Get-ZaloAge $p) -gt $FreshSec) { Stop-With 'ZALO_HIDDEN' 'Zalo có tiến trình nhưng không có cửa sổ nào đang hiện.' }
+    if (!$p.Count -and !$script:launched) { Start-Zalo 'ZALO_NOT_RUNNING' 'Zalo chưa chạy và không tìm thấy file để bật.' }
+    if ($p.Count) {
+      $h = [BiWin]::FindMain([int[]]$p.Id); if ($h -ne [IntPtr]::Zero) { return $h }
+      if (!$script:launched -and (Get-ZaloAge $p) -gt $FreshSec) { Start-Zalo 'ZALO_HIDDEN' 'Zalo chạy ẩn ở khay và không tìm thấy file để bật.' }
+    }
     if ($clock.Elapsed.TotalSeconds -gt $ReadySec) { Stop-With 'ZALO_LOADING' 'Zalo vừa mở, chưa có cửa sổ chính.' }
     Start-Sleep -Milliseconds 300
   }
@@ -519,8 +662,9 @@ function Read-Chats([datetime]$from, [datetime]$to) {
           else { continue }   # chat có tin mới hơn hoặc sát mốc giờ, đã đọc lùi qua khoảng cần xem và không có tin nào
         } else { Add-Warning 'Có cuộc trò chuyện không mở được, chỉ có dòng xem trước.' }
       } catch {
-        if ($_.Exception.Data['code'] -ne 'USER_BUSY') { throw }
-        $script:busy = $true; Add-Warning 'Bạn đang dùng máy nên Bi không mở chat, một số cuộc chỉ có dòng xem trước. Rời tay khoảng 5 giây khi hỏi thì Bi đọc đủ.'
+        $why = $_.Exception.Data['code']; if ($why -notin 'USER_BUSY', 'NO_VEIL') { throw }
+        $script:busy = $true
+        if ($why -eq 'NO_VEIL') { Add-Warning 'Bi không giữ được Zalo ở chế độ ẩn nên không mở chat, chỉ đọc dòng xem trước.' } else { Add-Warning 'Bạn đang dùng máy nên Bi không mở chat, một số cuộc chỉ có dòng xem trước. Rời tay khoảng 5 giây khi hỏi thì Bi đọc đủ.' }
       }
     }
     [void]$chats.Add($c)
@@ -528,6 +672,8 @@ function Read-Chats([datetime]$from, [datetime]$to) {
   , $chats
 }
 
+if ($Restore) { Invoke-Restore; exit 0 }
+$script:watcher = $null; $script:watchReady = $null; $mutex = $null; $script:launched = $false
 $script:hwnd = [IntPtr]::Zero; $script:busy = $false; $script:listState = 'rows'
 $scan = [ordered]@{ rows = 0; in_range = 0; list_end = $false; empty_label = $false }
 $wasMin = $false; $origLabel = ''; $origTab = ''; $origKey = $null; $touched = $false; $result = $null
@@ -539,15 +685,18 @@ try {
     '^\d{1,2}$' { $from = $now.Date.AddDays(1 - [Math]::Max(1, [int]$Day)); break }
     default { Stop-With 'INTERNAL' 'Giá trị -Day không hợp lệ.' }
   }
-  $procs = @(Get-Process -Name Zalo -ErrorAction SilentlyContinue)
-  if (!$procs.Count) { Stop-With 'ZALO_NOT_RUNNING' 'Zalo chưa chạy.' }
   Initialize-Native
-  $script:hwnd = Wait-Window
-  $procs = @(Get-Process -Name Zalo)   # Zalo vừa mở thì các tiến trình con hiện sau
+  $mutex = New-Object Threading.Mutex $false, 'BiZaloVeil'
+  try { if (!$mutex.WaitOne(8000)) { $mutex = $null; Stop-With 'USER_BUSY' 'Một lượt đọc khác chưa xong.' } } catch [Threading.AbandonedMutexException] { }
+  [BiWin]::Unveil()   # lượt trước bị dừng ngang mà chưa ai trả cửa sổ
   if (!(Wait-Idle 2000)) { Stop-With 'USER_BUSY' 'Người dùng đang thao tác.' }
-  [BiWin]::StartGuard([int[]]$procs.Id); $wasMin = [BiWin]::IsIconic($script:hwnd)
+  [BiWin]::StartGuard([int[]]@(Get-Process -Name Zalo -ErrorAction SilentlyContinue | ForEach-Object Id))
+  if ($OpenChats -and !$PreviewOnly) { Start-Watcher }
+  $script:hwnd = Wait-Window; $wasMin = [BiWin]::IsIconic($script:hwnd)
+  $procs = @(Get-Process -Name Zalo)   # Zalo vừa mở thì các tiến trình con hiện sau
   # Chromium chỉ dựng cây trợ năng sau lần hỏi đầu tiên.
   Wait-Ready $procs
+  if ($script:launched) { Start-Sleep -Seconds 5; Wait-Ready $procs; [BiWin]::StopCloak() }   # vừa bật thì chờ tin mới về
   $s = Get-Snap; $touched = $true
   $o = Get-Rows $s | Where-Object selected | Select-Object -First 1; if ($o) { $origKey = $o.key }
   $before = Get-ListState $s; $f = Get-Filter $s
@@ -583,9 +732,11 @@ try {
     } catch { Add-Warning 'Chưa trả Zalo về đúng trạng thái ban đầu.' }
     Start-Sleep -Milliseconds 300   # luồng canh bắt nốt lần nhảy lên trễ của lượt bấm cuối
     if (![BiWin]::Returned()) { Add-Warning 'Zalo đang ở phía trước. Bấm lại vào cửa sổ của bạn trước khi gõ tiếp.' }
-    if ($wasMin -and ![BiWin]::ZaloFront() -and ![BiWin]::IsIconic($script:hwnd)) { [void][BiWin]::ShowWindow($script:hwnd, 7) }
+    if ($wasMin -and ![BiWin]::Taken -and ![BiWin]::Veiled($script:hwnd) -and ![BiWin]::ZaloFront() -and ![BiWin]::IsIconic($script:hwnd)) { [void][BiWin]::ShowWindow($script:hwnd, 7) }
   }
 }
+if ($mutex) { try { [BiWin]::Unveil() } finally { $mutex.ReleaseMutex() } }
+if ($script:watcher) { try { $script:watcher.Kill() } catch { } }
 if ($result.ok) { $result.warnings = [string[]]@($warnings) }
 Write-Result $result
 exit 0

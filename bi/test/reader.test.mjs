@@ -51,7 +51,7 @@ $ast = [Management.Automation.Language.Parser]::ParseFile($env:BI_READER, [ref]$
 foreach ($n in $ast.FindAll({ param($x) $x -is [Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
   if ($n.Name -notin 'Initialize-Native', 'Get-Snap', 'Get-ZaloAge', 'Write-Result') { . ([scriptblock]::Create($n.Extent.Text)) }
 }
-Add-Type -TypeDefinition 'using System; public static class BiWin { public static int Hidden; public static IntPtr FindMain(int[] p) { return Hidden-- > 0 ? IntPtr.Zero : new IntPtr(7); } }'
+Add-Type -TypeDefinition 'using System; public static class BiWin { public static int Hidden; public static IntPtr FindMain(int[] p) { return Hidden-- > 0 ? IntPtr.Zero : new IntPtr(7); } public static void StartCloak() { } }'
 Add-Type -AssemblyName UIAutomationClient
 $Allowed = @{ row = '\bconv-item\b.*\bconv-rel\b'; tab = '\btab-item\b'; search = '\bz--btn--v2\b.*\bbtn-tertiary-neutral\b.*\bgrid-item\b' }
 $FreshSec = 90; $SettleSec = 0.6
@@ -78,11 +78,15 @@ $script:step = 0
 function Get-Snap { $k = $script:plan[[Math]::Min($script:step, $script:plan.Count - 1)]; $script:step++; if ($k -eq 'boom') { throw 'gone' }; , $trees[$k] }
 function Get-ZaloAge($p) { $script:age }
 function Invoke-Safe($node, $kind) { $script:clicks += $kind }
-function Get-Process { [pscustomobject]@{ Id = 1 } }
+function Get-Process { if ($script:none -gt 0) { $script:none-- } else { [pscustomobject]@{ Id = 1 } } }
+function Get-ZaloPath { if (!$script:noexe) { 'C:\Zalo.exe' } }
+function Wait-Watcher { $true }
+function Open-Zalo($path) { $script:clicks += 'start' }
 $out = foreach ($c in ($env:BI_CASES | ConvertFrom-Json)) {
   $script:plan = @($c.plan); $script:age = $c.age; $script:step = 0; $script:clicks = @(); $script:root = 1; $script:hwnd = [IntPtr]7
+  $script:launched = $false; $script:none = [int]$c.none; $script:noexe = [bool]$c.noexe
   [BiWin]::Hidden = [int]$c.hidden; $ReadySec = $c.limit; $clock = [Diagnostics.Stopwatch]::StartNew()
-  try { if ($c.hidden) { $script:hwnd = Wait-Window }; Wait-Ready @(1); (@('ready') + $script:clicks) -join '+' } catch { if ($_.Exception.Data['code']) { $_.Exception.Data['code'] } else { "$_" } }
+  try { if ($c.hidden -or $c.none) { $script:hwnd = Wait-Window }; Wait-Ready @(1); (@('ready') + $script:clicks) -join '+' } catch { if ($_.Exception.Data['code']) { $_.Exception.Data['code'] } else { "$_" } }
 }
 $out -join ','`;
 
@@ -98,14 +102,18 @@ const WAITS = [
   { name: 'tải quá hạn', plan: ['boot'], limit: 0.7, want: 'ZALO_LOADING' },
   { name: 'vừa mở mà chưa có danh sách', plan: ['nolist'], age: 16, limit: 0.7, want: 'ZALO_LOADING' },
   { name: 'chạy lâu mà không có danh sách', plan: ['nolist'], limit: 0.7, want: 'UNKNOWN_LAYOUT' },
-  { name: 'ẩn ở khay', plan: ['ready'], hidden: 99, want: 'ZALO_HIDDEN' },
+  { name: 'ẩn ở khay thì tự mở lại một lần', plan: ['ready'], hidden: 3, want: 'ready+start' },
+  { name: 'ẩn ở khay mà không có file để bật', plan: ['ready'], hidden: 99, noexe: true, want: 'ZALO_HIDDEN' },
+  { name: 'chưa chạy thì tự bật rồi chờ tải', plan: ['boot', 'nolist', 'ready'], age: 5, none: 3, hidden: 2, want: 'ready+start' },
+  { name: 'chưa chạy mà không có file để bật', plan: ['ready'], none: 99, noexe: true, want: 'ZALO_NOT_RUNNING' },
+  { name: 'tự bật mà ra màn hình đăng nhập', plan: ['login'], age: 5, none: 1, want: 'ZALO_LOCKED' },
   { name: 'vừa mở, cửa sổ hiện sau', plan: ['ready'], age: 5, hidden: 3, want: 'ready' },
 ];
 
 test('chờ Zalo tải xong và gọi đúng tên trạng thái', { skip: process.platform !== 'win32' }, () => {
   const p = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '-'], {
     encoding: 'utf8', input: `& {${waitScript}\n}\n\n`.replace(/^#.*$/gm, ''),
-    env: { ...process.env, BI_READER: reader, BI_CASES: JSON.stringify(WAITS.map(({ plan, age = 9999, hidden = 0, limit = 25 }) => ({ plan, age, hidden, limit }))) },
+    env: { ...process.env, BI_READER: reader, BI_CASES: JSON.stringify(WAITS.map(({ plan, age = 9999, hidden = 0, limit = 25, none = 0, noexe = false }) => ({ plan, age, hidden, limit, none, noexe }))) },
   });
   assert.deepEqual(p.stdout.trim().split(','), WAITS.map((c) => c.want), p.stderr);
 });

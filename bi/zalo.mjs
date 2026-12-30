@@ -1,13 +1,12 @@
 // Gọi zalo-reader.ps1 và kiểm tra JSON trả về theo hợp đồng trong README.md.
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
-import { killTree } from '../orchestrator/runner.mjs';
 
 const READER_ERRORS = {
-  ZALO_NOT_RUNNING: 'Bi không thấy app Zalo đang chạy. Bạn mở Zalo và đăng nhập rồi hỏi lại nhé.',
+  ZALO_NOT_RUNNING: 'Zalo chưa chạy và Bi không tự bật được. Bạn mở Zalo rồi hỏi lại nhé.',
   ZALO_LOCKED: 'Zalo đang bị khóa hoặc chưa đăng nhập. Bạn mở khóa rồi hỏi lại Bi nhé.',
   ZALO_LOADING: 'Zalo đang mở nhưng chưa tải xong. Bạn chờ khoảng nửa phút rồi hỏi lại Bi nhé.',
-  ZALO_HIDDEN: 'Zalo đang chạy ẩn nên Bi chưa đọc được. Bạn mở cửa sổ Zalo lên (thu nhỏ cũng được) rồi hỏi lại nhé.',
+  ZALO_HIDDEN: 'Zalo đang chạy ẩn và Bi không tự mở lại được. Bạn mở Zalo lên (thu nhỏ cũng được) rồi hỏi lại nhé.',
   ZALO_OPEN: 'Zalo đang mở phía sau. Nếu Bi lọc lúc này thì Zalo sẽ nhảy lên màn hình nên Bi đã dừng. Bạn thu nhỏ Zalo xuống thanh tác vụ rồi hỏi lại nhé.',
   NOT_IN_CHATS: 'Zalo đang ở mục khác hoặc ô tìm kiếm còn mở. Bạn bấm vào mục Tin nhắn trong Zalo rồi hỏi lại Bi nhé.',
   LABEL_NOT_FOUND: 'Bi không tìm thấy nhãn đó trong mục Phân loại của Zalo.',
@@ -45,11 +44,12 @@ export function parseReader(stdout) {
 
 export function createReader({ root, command = 'powershell.exe', prefix = null, timeoutMs = 150_000 }) {
   const script = join(root, 'bi', 'zalo-reader.ps1');
+  // Quá hạn thì chỉ dừng bộ đọc, không dừng cả cây: tiến trình canh của nó phải sống để cho cửa sổ Zalo hiện lại, rồi tự thoát.
   return (request) => new Promise((resolve) => {
     const child = spawn(command, prefix ? [...prefix, JSON.stringify(request)] : readerArgs({ script, ...request }), { windowsHide: true, shell: false, stdio: ['ignore', 'pipe', 'ignore'], detached: process.platform !== 'win32' });
     let out = '';
     let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; killTree(child); }, timeoutMs);
+    const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, timeoutMs);
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (d) => { out += d; });
     child.on('error', () => { clearTimeout(timer); resolve({ ok: false, error: 'INTERNAL' }); });
