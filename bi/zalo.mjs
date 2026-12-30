@@ -8,6 +8,7 @@ const READER_ERRORS = {
   ZALO_LOCKED: 'Zalo đang bị khóa hoặc chưa đăng nhập. Bạn mở khóa rồi hỏi lại Bi nhé.',
   ZALO_LOADING: 'Zalo đang mở nhưng chưa tải xong. Bạn chờ khoảng nửa phút rồi hỏi lại Bi nhé.',
   ZALO_HIDDEN: 'Zalo đang chạy ẩn nên Bi chưa đọc được. Bạn mở cửa sổ Zalo lên (thu nhỏ cũng được) rồi hỏi lại nhé.',
+  ZALO_OPEN: 'Zalo đang mở phía sau. Nếu Bi lọc lúc này thì Zalo sẽ nhảy lên màn hình nên Bi đã dừng. Bạn thu nhỏ Zalo xuống thanh tác vụ rồi hỏi lại nhé.',
   NOT_IN_CHATS: 'Zalo đang ở mục khác hoặc ô tìm kiếm còn mở. Bạn bấm vào mục Tin nhắn trong Zalo rồi hỏi lại Bi nhé.',
   LABEL_NOT_FOUND: 'Bi không tìm thấy nhãn đó trong mục Phân loại của Zalo.',
   USER_BUSY: 'Bạn đang thao tác trên máy nên Bi chưa đọc được. Bạn rời tay vài giây rồi hỏi lại Bi nhé.',

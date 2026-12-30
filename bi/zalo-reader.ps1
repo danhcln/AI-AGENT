@@ -62,6 +62,7 @@ public static class BiWin {
   public static IntPtr Front() { return Root(GetForegroundWindow()); }
   static bool IsZalo(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); return Array.IndexOf(pids, (int)p) >= 0; }
   public static bool ZaloFront() { return IsZalo(Front()); }
+  public static bool UserInZalo() { return own; }
   static bool Down(int k) { return (GetAsyncKeyState(k) & 0x8000) != 0; }
   // Luồng canh: mở chat có thể làm Zalo tự nhảy lên trước, có khi trễ. Zalo lên trước mà người dùng không tự chuyển sang
   // (bấm chuột ra ngoài cửa sổ đang làm, Alt+Tab, phím Windows) thì trả ngay cửa sổ của họ. Không bao giờ nhớ cửa sổ Zalo làm nơi trả về.
@@ -201,6 +202,9 @@ function Invoke-Safe($node, [string]$kind, [switch]$Cleanup) {
   # Lúc dọn dẹp vẫn phải bỏ được bộ lọc, nên hết 10 giây thì bấm luôn.
   $need = 1000; if ($kind -eq 'row') { $need = 5000 } elseif ($kind -eq 'search') { $need = 2000 }
   if ($Cleanup) { [void](Wait-Idle $need) } elseif (!(Wait-Idle $need)) { Stop-With 'USER_BUSY' 'Người dùng đang thao tác.' }
+  # Zalo mở phía sau thì bấm gì, kể cả nút lọc, cũng làm nó nhảy lên trên cửa sổ của người dùng (đo được 50-70 ms).
+  # Đang thu nhỏ thì các nút lọc không làm nó hiện. Vì vậy chỉ bấm khi Zalo thu nhỏ, hoặc khi người dùng đang ở trong Zalo.
+  if (!$Cleanup -and ![BiWin]::IsIconic($script:hwnd) -and ![BiWin]::UserInZalo()) { Stop-With 'ZALO_OPEN' 'Zalo đang mở phía sau, bấm sẽ làm nó nhảy lên.' }
   [BiWin]::MarkClick(); $pattern.Invoke(); [BiWin]::MarkClick()
 }
 # ---- Bộ lọc nhãn ----
@@ -570,7 +574,7 @@ try {
       Reset-ListTop
       # Mở lại chat lúc đầu nếu còn thấy và không có tin chưa đọc.
       $back = Get-Rows (Get-Snap) | Where-Object { $_.key -eq $origKey } | Select-Object -First 1
-      if ($back -and !$back.selected -and !$back.unread -and [BiWin]::Idle() -ge 5000) { Invoke-Safe $back.node 'row' -Cleanup }
+      if ($OpenChats -and $back -and !$back.selected -and !$back.unread -and [BiWin]::Idle() -ge 5000) { Invoke-Safe $back.node 'row' -Cleanup }
     } catch { Add-Warning 'Chưa trả Zalo về đúng trạng thái ban đầu.' }
     Start-Sleep -Milliseconds 300   # luồng canh bắt nốt lần nhảy lên trễ của lượt bấm cuối
     if (![BiWin]::Returned()) { Add-Warning 'Zalo đang ở phía trước. Bấm lại vào cửa sổ của bạn trước khi gõ tiếp.' }
