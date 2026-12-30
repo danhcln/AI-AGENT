@@ -4,7 +4,7 @@ Cửa sổ riêng trên máy Windows: hỏi "Bi ơi, hôm nay khách hàng có n
 Chạy: `node bi/app.mjs` (mở cửa sổ riêng). Kiểm thử: `npm run test:bi`. Dữ liệu trò chuyện: `data/bi/` (không vào git).
 
 ## Luồng
-1. `intent.mjs` hiểu câu hỏi (nhãn, ngày, tên người) bằng quy tắc, không tốn hạn mức.
+1. `intent.mjs` hiểu câu hỏi (nhãn, ngày, tên người) bằng quy tắc, không tốn hạn mức. Chỉ đọc nhãn hoặc người được gọi tên; câu hỏi không nêu nhãn thì Bi hỏi lại, không đọc hết.
 2. `zalo-reader.ps1` đọc cửa sổ Zalo bằng Windows UI Automation và in JSON.
 3. `brain.mjs` gọi `claude -p` (gói thuê bao, không API key) với **không công cụ nào**: tin nhắn là dữ liệu, không thể khiến Bi làm gì.
 4. `server.mjs` phục vụ giao diện, chỉ nghe `127.0.0.1`, cần token. Đóng hết cửa sổ khoảng 3 phút thì tự thoát; máy ngủ dậy thì cửa sổ tự nối lại.

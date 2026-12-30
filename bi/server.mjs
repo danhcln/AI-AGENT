@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describeRead, parseIntent } from './intent.mjs';
+import { LABELS, describeRead, parseIntent } from './intent.mjs';
 import { readerMessage } from './zalo.mjs';
 import { asTheme } from './store.mjs';
 
@@ -20,6 +20,7 @@ export function createBiServer({ webDir, store, read, brain, token = randomBytes
   let last = null; // { reads, at }
   const windows = new Set();
   let idleTimer = null;
+  let asked = null;
   const checkIdle = () => {
     clearTimeout(idleTimer);
     if (!onIdle || windows.size || busy) return;
@@ -57,6 +58,13 @@ export function createBiServer({ webDir, store, read, brain, token = randomBytes
     send({ type: 'question', message: store.add('user', question) });
     const intent = parseIntent(question);
     const finish = (text, extra) => send({ type: 'done', message: store.add('bi', text, extra) });
+    if (intent.needsLabel) {
+      asked = intent;
+      return finish(`Bạn muốn Bi đọc nhãn nào? Bi chỉ đọc nhãn bạn gọi tên: ${LABELS.join(', ')}.`);
+    }
+    // Trả lời câu "nhãn nào" thì giữ ngày của câu hỏi trước.
+    if (asked && intent.needsZalo && !intent.dayGiven) intent.day = asked.day;
+    asked = null;
     let reads = [];
     if (intent.needsZalo) {
       send({ type: 'status', text: `Bi đang đọc ${describeRead(intent)} ở nền. Bạn cứ làm việc khác nhé.` });

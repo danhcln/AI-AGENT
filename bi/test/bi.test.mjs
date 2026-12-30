@@ -25,6 +25,21 @@ test('hiểu nhãn, ngày và tên người', () => {
   assert.deepEqual(p('Hôm nay có nhắn gì không'), [true, '', 'today', '']);
   assert.deepEqual(p('Bi ơi, viết ngắn lại giúp mình'), [false, '', 'today', '']);
   assert.deepEqual(p('cảm ơn Bi'), [false, '', 'today', '']);
+  assert.deepEqual(p('Gia đình có nhắn gì kh'), [true, 'Gia đình', 'today', '']);
+  assert.deepEqual(p('KH có nhắn gì không'), [true, 'Khách hàng', 'today', '']);
+  assert.deepEqual(p('khách hàng nhắn gì về công việc'), [true, 'Khách hàng', 'today', '']);
+});
+
+test('chỉ đọc nhãn được gọi tên, không nêu nhãn thì hỏi lại', async () => {
+  const { s, calls, ask } = await up();
+  const a = await ask('Bi ơi, hôm qua có ai nhắn gì không');
+  assert.match(a.events.at(-1).message.text, /nhãn nào/);
+  assert.equal(calls.read.length + calls.brain.length, 0);
+  await ask('khách hàng');
+  assert.deepEqual(calls.read, [{ label: 'Khách hàng', day: 'yesterday', person: '' }]);
+  await ask('gia đình và bạn bè có nhắn không');
+  assert.deepEqual(calls.read.slice(1).map((r) => [r.label, r.day]), [['Gia đình', 'today'], ['Bạn bè', 'today']]);
+  await s.stop();
 });
 
 test('tham số bộ đọc không đi qua shell và JSON hỏng thành lỗi', () => {
