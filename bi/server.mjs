@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describeRead, parseIntent } from './intent.mjs';
 import { readerMessage } from './zalo.mjs';
+import { asTheme } from './store.mjs';
 
 const FILES = {
   '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/format.mjs': ['format.mjs', 'text/javascript'],
@@ -74,7 +75,9 @@ export function createBiServer({ webDir, store, read, brain, token = randomBytes
       if (req.method === 'GET' && Object.hasOwn(FILES, pathname)) {
         const [name, type] = FILES[pathname];
         res.writeHead(200, { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-store', 'content-security-policy': CSP, 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
-        return res.end(readFileSync(join(webDir, name)));
+        const file = readFileSync(join(webDir, name));
+        // Gắn sẵn chế độ đã chọn để cửa sổ không nháy màu khi mở.
+        return res.end(pathname === '/' && store.theme ? file.toString('utf8').replace('<html ', `<html data-theme="${store.theme}" `) : file);
       }
       if (!authorized(req)) return json(res, 401, { error: 'Thiếu hoặc sai token' });
       if (req.method === 'GET' && pathname === '/api/health') return json(res, 200, { ok: true, app: 'bi' });
@@ -88,6 +91,12 @@ export function createBiServer({ webDir, store, read, brain, token = randomBytes
         clearTimeout(idleTimer);
         req.on('close', () => { clearInterval(beat); windows.delete(res); checkIdle(); });
         return undefined;
+      }
+      if (req.method === 'PUT' && pathname === '/api/theme') {
+        const { theme } = await body(req);
+        if (!asTheme(theme)) return json(res, 400, { error: 'Chế độ không hợp lệ' });
+        store.setTheme(theme);
+        return json(res, 200, { theme });
       }
       if (req.method === 'POST' && pathname === '/api/ask') {
         const { question } = await body(req);

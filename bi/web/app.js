@@ -150,6 +150,23 @@ for (const [name, color] of LABELS) {
   $('quick').append(b);
 }
 
+const system = matchMedia('(prefers-color-scheme: dark)');
+const isDark = () => (document.documentElement.dataset.theme ?? (system.matches ? 'dark' : 'light')) === 'dark';
+function paintTheme() {
+  document.body.classList.toggle('dark', isDark());
+  const label = isDark() ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối';
+  $('theme').title = label;
+  $('theme').setAttribute('aria-label', label);
+}
+$('theme').onclick = () => {
+  const theme = isDark() ? 'light' : 'dark';
+  document.documentElement.dataset.theme = theme;
+  paintTheme();
+  fetch('/api/theme', { method: 'PUT', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ theme }) }).catch(() => {});
+};
+system.addEventListener('change', paintTheme);
+paintTheme();
+
 async function keepAlive() {
   for (let miss = 0; miss < 5;) {
     try {

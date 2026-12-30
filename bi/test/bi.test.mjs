@@ -125,6 +125,18 @@ test('chặn token sai, Host lạ, Origin lạ và hỏi chồng', async () => {
   await s.stop();
 });
 
+test('nhớ giao diện sáng tối', async () => {
+  const { s, dir, base } = await up();
+  const put = (theme, token = s.token) => fetch(`${base}/api/theme`, { method: 'PUT', headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ theme }) }).then((r) => r.status);
+  assert.ok(!(await (await fetch(`${base}/`)).text()).includes('data-theme'));
+  assert.equal(await put('dark', 'sai'), 401);
+  assert.equal(await put('"><script>'), 400);
+  assert.equal(await put('dark'), 200);
+  assert.match(await (await fetch(`${base}/`)).text(), /<html data-theme="dark" lang="vi">/);
+  await s.stop();
+  assert.equal(createStore(dir).theme, 'dark');
+});
+
 test('đóng cửa sổ thì chương trình tự thoát', async () => {
   let idle = 0;
   const { s, base } = await up({ onIdle: () => { idle++; }, idleMs: 60 });
