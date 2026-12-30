@@ -17,6 +17,8 @@ $ReadySec = 25              # hạn chờ Zalo tải xong, tính từ lúc bộ 
 $SettleSec = 3              # màn hình đăng nhập hay mục khác phải đứng yên ngần này giây mới tin
 $FreshSec = 90              # Zalo mở chưa quá ngần này giây thì coi là còn đang tải
 $MaxMessages = 120
+# Mở chat làm Zalo nhảy lên màn hình. Người dùng không muốn Zalo hiện lên lúc nào, nên tắt cho tới khi có cách mở chat không hiện.
+$OpenChats = $false
 $warnings = New-Object Collections.ArrayList
 
 function Write-Result($obj) {
@@ -497,7 +499,8 @@ function Read-Chats([datetime]$from, [datetime]$to) {
     if ($who -and !(ConvertTo-Plain $row.name).Contains($who)) { continue }
     if ($chats.Count -ge $MaxChats) { Add-Warning "Còn cuộc trò chuyện khác, chỉ đọc $MaxChats cuộc đầu."; break }
     $c = [ordered]@{ name = $row.name; is_group = $row.is_group; time_text = $row.time_text; preview = $row.preview; unread = $row.unread; opened = $false; truncated = $false; messages = @() }
-    if (!$PreviewOnly -and !($SkipUnread -and $row.unread -gt 0) -and !$script:busy) {
+    if (!$OpenChats) { Add-Warning 'Bi chỉ đọc dòng xem trước (tin mới nhất) của mỗi cuộc để Zalo không nhảy lên màn hình.' }
+    if ($OpenChats -and !$PreviewOnly -and !($SkipUnread -and $row.unread -gt 0) -and !$script:busy) {
       try {
         $r = Read-Chat $row $from $to
         if ($r) {
