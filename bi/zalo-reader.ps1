@@ -1,5 +1,5 @@
 ﻿# Bộ đọc app Zalo cho Bi: CHỈ ĐỌC, qua Windows UI Automation. Hợp đồng JSON: bi/README.md.
-# Không dùng chuột. Chỉ gọi Invoke lên ba loại phần tử: hàng chat, nút lọc "Phân loại", mục nhãn trong menu lọc.
+# Không dùng chuột. Chỉ gọi Invoke lên bốn loại phần tử: hàng chat, nút lọc "Phân loại", mục nhãn trong menu lọc, tab Tất cả/Chưa đọc.
 # Không gửi phím nào ngoài Escape (chỉ để đóng menu lọc, khi Zalo đang ở trước).
 param(
   [string]$Label = '',
@@ -189,7 +189,7 @@ function Wait-Idle([int]$need, [int]$limit = 10000) {
   }
 }
 # Cổng duy nhất để bấm. $kind quyết định class được phép; phần tử được đọc lại ngay trước khi bấm.
-$Allowed = @{ row = '\bconv-item\b.*\bconv-rel\b'; label = '^zmenu-item\s.*--NORMAL'; open = '\bfa-icon-solid-down\b'; clear = '\bfa-solid-close close\b' }
+$Allowed = @{ row = '\bconv-item\b.*\bconv-rel\b'; label = '^zmenu-item\s.*--NORMAL'; open = '\bfa-icon-solid-down\b'; clear = '\bfa-solid-close close\b'; tab = '\btab-item\b' }
 function Invoke-Safe($node, [string]$kind, [switch]$Cleanup) {
   if ($node.El.Current.ClassName -cnotmatch $Allowed[$kind]) { Stop-With 'UNKNOWN_LAYOUT' "Phần tử đã đổi trước khi bấm ($kind)." }
   $pattern = $node.El.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
@@ -222,8 +222,31 @@ function Close-Menu {
   if (@(Get-MenuItems (Get-Snap)).Count -and [BiWin]::Front() -eq $script:hwnd) { [BiWin]::Escape(); [void](Wait-Until { !@(Get-MenuItems (Get-Snap)).Count } 1500) }
   !@(Get-MenuItems (Get-Snap)).Count
 }
+# Bộ lọc báo "đang bật" trước khi Zalo vẽ xong: danh sách cũ còn nằm đó vài trăm ms. Chỉ tin danh sách khi bộ lọc đúng tên,
+# hai lần chụp liền nhau giống nhau và khác danh sách trước khi bấm (vẫn giống thì chờ đủ 1,5 giây).
+# Trả 'rows', 'empty' (Zalo hiện "Chưa có hội thoại") hoặc 'unknown' (không chắc, không được đọc).
+function Get-ListState($s) {
+  $list = Find-Node $s '' '^conversationList$'
+  if ($list) { $keys = @(Get-Rows $s | ForEach-Object key); if ($keys.Count) { return "$([int]($list.Bottom - $list.Top))|" + ($keys -join '|') }; return '' }
+  if (Find-Node $s '\bfa-empty-list\b' '' (Find-Node $s '' '^sidebarNav$')) { return 'empty' }
+  ''
+}
+function Wait-List([string]$before, [string]$want = '') {
+  $w = [Diagnostics.Stopwatch]::StartNew(); $last = ''
+  while ($w.ElapsedMilliseconds -lt 6000) {
+    $s = Get-Snap; $f = Get-Filter $s; $state = ''
+    if ($want) { $ok = $f.on -and (Get-Text $s $f.node).Normalize('FormC') -eq $want } else { $ok = !$f.on }
+    if ($ok) { $state = Get-ListState $s }
+    if ($state -and $state -eq $last) {
+      if ($w.ElapsedMilliseconds -ge 1500) { if ($state -eq 'empty') { return 'empty' }; return 'rows' }
+      if ($state -ne 'empty' -and $state -ne $before) { return 'rows' }
+    }
+    $last = $state; Start-Sleep -Milliseconds 150
+  }
+  'unknown'
+}
 function Set-Label([string]$name, [switch]$Cleanup) {
-  $s = Get-Snap
+  $s = Get-Snap; $before = Get-ListState $s
   if (!@(Get-MenuItems $s).Count) {
     $f = Get-Filter $s; if (!$f.open) { Stop-With 'UNKNOWN_LAYOUT' 'Không thấy nút mở menu Phân loại.' }
     Invoke-Safe $f.open 'open' -Cleanup:$Cleanup
@@ -234,7 +257,15 @@ function Set-Label([string]$name, [switch]$Cleanup) {
   if (!$item) { Stop-With 'LABEL_NOT_FOUND' 'Không có nhãn này trong Phân loại.' }
   if (!$item.active) { Invoke-Safe $item.node 'label' -Cleanup:$Cleanup }
   if (!(Wait-Until { (Get-Filter (Get-Snap)).on })) { Stop-With 'UNKNOWN_LAYOUT' 'Không bật được bộ lọc.' }
-  Start-Sleep -Milliseconds 400
+  $script:listState = Wait-List $before $want
+}
+# ---- Tab Tất cả / Chưa đọc ----
+function Get-Tabs($s) { foreach ($n in (Find-Nodes $s $Allowed.tab)) { [pscustomobject]@{ node = $n; name = ((ConvertTo-Plain (Get-Text $s $n)) -replace '[\d+\s]+$', ''); on = $n.Cls -cmatch '\bselected\b' } } }
+function Set-Tab([string]$name, [switch]$Cleanup) {
+  $t = Get-Tabs (Get-Snap) | Where-Object { $_.name -eq $name } | Select-Object -First 1
+  if (!$t) { return $false }
+  if (!$t.on) { Invoke-Safe $t.node 'tab' -Cleanup:$Cleanup }
+  [bool](Wait-Until { Get-Tabs (Get-Snap) | Where-Object { $_.on -and $_.name -eq $name } })
 }
 
 # ---- Danh sách chat ----
@@ -266,7 +297,7 @@ function Get-LatestTime([string]$t) {
   if ($x -match '^(\d+)\s*phut') { return $now.AddMinutes(-[int]$Matches[1]) }
   if ($x -match '^(\d+)\s*gio') { return $now.AddHours(-[int]$Matches[1]) }
   if ($x -match 'hom qua') { return $now.Date.AddSeconds(-1) }
-  if ($x -match '^(\d+)\s*ngay') { return $now.AddDays(-[int]$Matches[1]).Date.AddDays(1) }
+  if ($x -match '^(\d+)\s*ngay') { return $now.AddDays(-[int]$Matches[1]).Date.AddDays(1).AddSeconds(-1) }
   if ($x -match '^(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?$') {
     $y = $now.Year; if ($Matches[3]) { $y = [int]$Matches[3]; if ($y -lt 100) { $y += 2000 } }
     try { $d = Get-Date -Year $y -Month ([int]$Matches[2]) -Day ([int]$Matches[1]) -Hour 23 -Minute 59 -Second 59 } catch { return $null }
@@ -274,6 +305,16 @@ function Get-LatestTime([string]$t) {
     return $d
   }
   $null
+}
+# Nhãn giờ so với khoảng cần đọc: 'old' (cũ hơn), 'in' (chắc chắn trong khoảng), 'maybe' (có thể), 'later' (mới hơn khoảng).
+function Get-RangeState([string]$t, [datetime]$from, [datetime]$to) {
+  $latest = Get-LatestTime $t; if (!$latest) { return 'maybe' }
+  if ($latest -lt $from) { return 'old' }
+  $x = ConvertTo-Plain $t
+  if ($x -match 'giay|vua xong|phut') { $earliest = $latest.AddMinutes(-1) } elseif ($x -match 'gio') { $earliest = $latest.AddHours(-1) } else { $earliest = $latest.Date }
+  if ($earliest -ge $to) { return 'later' }
+  if ($earliest -ge $from -and $latest -lt $to) { return 'in' }
+  'maybe'
 }
 function Move-Into($node) { try { $node.El.GetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView(); Start-Sleep -Milliseconds 250 } catch { } }
 function Reset-ListTop {
@@ -359,15 +400,23 @@ function Read-Chats([datetime]$from, [datetime]$to) {
   $chats = New-Object Collections.ArrayList; $seen = @{}; $old = 0; $stuck = 0; $who = ConvertTo-Plain $Person
   while ($true) {
     if (!(Test-Time)) { Add-Warning 'Hết thời gian, có thể còn cuộc trò chuyện chưa đọc.'; break }
-    $rows = @(Get-Rows (Get-Snap)); $row = $rows | Where-Object { !$seen[$_.key] } | Select-Object -First 1
+    $snap = Get-Snap; $rows = @(Get-Rows $snap); $row = $rows | Where-Object { !$seen[$_.key] } | Select-Object -First 1
     if (!$row) {
       # Danh sách chỉ dựng các hàng quanh khung nhìn; kéo hàng cuối vào khung để dựng thêm.
-      if (!$rows.Count -or $stuck -ge 2) { break }
-      $stuck++; Move-Into $rows[-1].node; continue
+      # Chỉ coi là hết khi hàng cuối nằm sát đáy danh sách.
+      $stuck++
+      if ($rows.Count) {
+        $list = Find-Node $snap '' '^conversationList$'; $n = $rows[-1].node
+        if ($stuck -gt 2 -and $list.Bottom - $n.Bottom -lt $n.Bottom - $n.Top) { $scan.list_end = $true; break }
+      }
+      if ($stuck -gt 6) { Add-Warning 'Danh sách trò chuyện chưa tải hết, có thể còn cuộc chưa đọc.'; break }
+      if ($rows.Count) { Move-Into $rows[-1].node } else { Start-Sleep -Milliseconds 300 }
+      continue
     }
-    $stuck = 0; $seen[$row.key] = $true
-    $latest = Get-LatestTime $row.time_text
-    if ($latest -and $latest -lt $from) { if (!$row.pinned) { $old++; if ($old -ge 3) { break } }; continue }  # chat ghim nằm trên cùng, không dùng để dừng
+    $stuck = 0; $seen[$row.key] = $true; $scan.rows++
+    $range = Get-RangeState $row.time_text $from $to
+    if ($range -eq 'in' -or $range -eq 'maybe') { $scan.in_range++ }
+    if ($range -eq 'old') { if (!$row.pinned) { $old++; if ($old -ge 3) { $scan.list_end = $true; break } }; continue }  # chat ghim nằm trên cùng, không dùng để dừng
     if (!$row.pinned) { $old = 0 }
     if ($who -and !(ConvertTo-Plain $row.name).Contains($who)) { continue }
     if ($chats.Count -ge $MaxChats) { Add-Warning "Còn cuộc trò chuyện khác, chỉ đọc $MaxChats cuộc đầu."; break }
@@ -376,8 +425,10 @@ function Read-Chats([datetime]$from, [datetime]$to) {
       try {
         $r = Read-Chat $row $from $to
         if ($r) {
-          if (!$r.messages.Count -and !$r.truncated) { continue }
-          $c.opened = $true; $c.is_group = $r.is_group; $c.truncated = $r.truncated; $c.messages = $r.messages.ToArray()
+          if ($r.messages.Count -or $r.truncated) {
+            $c.opened = $true; $c.is_group = $r.is_group; $c.truncated = $r.truncated; $c.messages = $r.messages.ToArray()
+          } elseif ($range -eq 'in') { Add-Warning 'Có cuộc trò chuyện ghi giờ trong khoảng cần xem nhưng Bi không đọc được tin, chỉ có dòng xem trước.' }
+          else { continue }   # chat có tin mới hơn hoặc sát mốc giờ, đã đọc lùi qua khoảng cần xem và không có tin nào
         } else { Add-Warning 'Có cuộc trò chuyện không mở được, chỉ có dòng xem trước.' }
       } catch {
         if ($_.Exception.Data['code'] -ne 'USER_BUSY') { throw }
@@ -389,8 +440,9 @@ function Read-Chats([datetime]$from, [datetime]$to) {
   , $chats
 }
 
-$script:hwnd = [IntPtr]::Zero; $script:busy = $false
-$wasMin = $false; $origLabel = ''; $origKey = $null; $touched = $false; $result = $null
+$script:hwnd = [IntPtr]::Zero; $script:busy = $false; $script:listState = 'rows'
+$scan = [ordered]@{ rows = 0; in_range = 0; list_end = $false; empty_label = $false }
+$wasMin = $false; $origLabel = ''; $origTab = ''; $origKey = $null; $touched = $false; $result = $null
 try {
   $now = Get-Date; $to = $now.Date.AddDays(1)
   switch -Regex ($Day) {
@@ -414,15 +466,22 @@ try {
     Stop-With 'UNKNOWN_LAYOUT' 'Không thấy danh sách trò chuyện (Zalo có thể đang ở tab khác).'
   }
   $s = Get-Snap; $touched = $true
-  $tab = Find-Node $s '\btab-item\b.*\bselected\b'
-  if ($tab -and (ConvertTo-Plain (Get-Text $s $tab)) -ne 'tat ca') { Add-Warning 'Zalo đang ở mục Chưa đọc, danh sách có thể thiếu.' }
   $o = Get-Rows $s | Where-Object selected | Select-Object -First 1; if ($o) { $origKey = $o.key }
-  $f = Get-Filter $s
+  $before = Get-ListState $s; $f = Get-Filter $s
+  # Tab Chưa đọc giấu các chat đã xem: chuyển sang Tất cả, cuối lượt trả lại.
+  $tab = Get-Tabs $s | Where-Object on | Select-Object -First 1
+  if (!$tab) { Stop-With 'UNKNOWN_LAYOUT' 'Không nhận ra tab Tất cả hay Chưa đọc.' }
+  if ($tab.name -ne 'tat ca') { $origTab = $tab.name; if (!(Set-Tab 'tat ca')) { Stop-With 'UNKNOWN_LAYOUT' 'Không chuyển được sang tab Tất cả.' } }
   if ($f.on) { $origLabel = Get-Text $s $f.node; if (!(Clear-Filter)) { Stop-With 'UNKNOWN_LAYOUT' 'Không bỏ được bộ lọc đang có.' } }
+  if ($origTab -or $origLabel) { $script:listState = Wait-List $before }
   if ($Label.Trim()) { Set-Label $Label }
-  Reset-ListTop
-  $chats = Read-Chats $from $to
-  $result = [ordered]@{ ok = $true; label = $Label; day = $Day; read_at = $now.ToString('yyyy-MM-ddTHH:mm:sszzz', [Globalization.CultureInfo]::InvariantCulture); warnings = $null; chats = $chats.ToArray() }
+  $chats = New-Object Collections.ArrayList
+  if ($script:listState -eq 'empty') {
+    $scan.list_end = $true
+    if ($Label.Trim()) { $scan.empty_label = $true; Add-Warning "Trong Zalo, nhãn này chưa gắn cho cuộc trò chuyện nào. Tin của người chưa được gắn nhãn không nằm trong kết quả." }
+  } elseif ($script:listState -eq 'unknown') { Add-Warning 'Danh sách trong Zalo chưa hiện xong nên Bi chưa đọc được.' }
+  else { Reset-ListTop; $chats = Read-Chats $from $to }
+  $result = [ordered]@{ ok = $true; label = $Label; day = $Day; read_at = $now.ToString('yyyy-MM-ddTHH:mm:sszzz', [Globalization.CultureInfo]::InvariantCulture); warnings = $null; scan = $scan; chats = $chats.ToArray() }
 } catch {
   $code = $_.Exception.Data['code']; $msg = $_.Exception.Message
   if (!$code) { $code = 'INTERNAL'; $msg = "$($_.Exception.GetType().Name) ở dòng $($_.InvocationInfo.ScriptLineNumber)" }
@@ -432,6 +491,7 @@ try {
     try {
       if (!(Clear-Filter -Cleanup)) { Add-Warning 'Chưa bỏ được bộ lọc Phân loại trong Zalo.' }
       if ($origLabel) { try { Set-Label $origLabel -Cleanup } catch { Add-Warning 'Chưa đặt lại được bộ lọc bạn đang dùng trong Zalo.' } }
+      if ($origTab -and !(Set-Tab $origTab -Cleanup)) { Add-Warning 'Chưa trả Zalo về tab bạn đang xem.' }
       if (!(Close-Menu)) { Add-Warning 'Menu Phân loại trong Zalo còn mở.' }
       Reset-ListTop
       # Mở lại chat lúc đầu nếu còn thấy và không có tin chưa đọc.
