@@ -60,11 +60,31 @@ public static class BiWin {
   static bool Down(int k) { return (GetAsyncKeyState(k) & 0x8000) != 0; }
   // Luồng canh: mở chat có thể làm Zalo tự nhảy lên trước, có khi trễ. Zalo lên trước mà người dùng không tự chuyển sang
   // (bấm chuột ra ngoài cửa sổ đang làm, Alt+Tab, phím Windows) thì trả ngay cửa sổ của họ. Không bao giờ nhớ cửa sổ Zalo làm nơi trả về.
+  // Windows có lúc từ chối SetForegroundWindow của bộ đọc (thường khi máy đã rảnh lâu) nhưng nhận từ một tiến trình phụ vừa mở.
+  // Tiến trình phụ mở sẵn, chỉ gọi đúng hàm đó, và tự thoát khi bộ đọc dừng vì đầu vào bị đóng.
+  static int tries; static int spawned;
+  static System.Diagnostics.Process helper;
+  static System.Diagnostics.Process Spawn() {
+    spawned++;
+    var i = new System.Diagnostics.ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -Command -") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true };
+    // Console UTF-8 thì .NET chèn BOM vào đầu vào, làm hỏng lệnh đầu tiên: tạm chuyển sang ASCII lúc mở.
+    Encoding enc = null; try { if (Console.InputEncoding.GetPreamble().Length > 0) { enc = Console.InputEncoding; Console.InputEncoding = Encoding.ASCII; } } catch { }
+    System.Diagnostics.Process p;
+    try { p = System.Diagnostics.Process.Start(i); } finally { if (enc != null) try { Console.InputEncoding = enc; } catch { } }
+    p.StandardInput.WriteLine("Add-Type -Namespace Bi -Name F -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr h);'"); p.StandardInput.Flush(); return p;
+  }
+  static void Ask(System.Diagnostics.Process p) { try { p.StandardInput.WriteLine("[Bi.F]::SetForegroundWindow([IntPtr]" + back + ")"); p.StandardInput.Flush(); if (p != helper) p.StandardInput.Close(); } catch { } }
+  static void GiveBack() {
+    tries++;
+    if (tries == 3) Ask(helper);
+    else if (tries % 200 == 150 && spawned < 4) Ask(Spawn());
+    else SetForegroundWindow(back);
+  }
   static long clicked = -100000, chose = -100000; static volatile bool own; public static int Steals; static IntPtr back;
   static readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
   public static void MarkClick() { System.Threading.Interlocked.Exchange(ref clicked, clock.ElapsedMilliseconds); }
   public static void StartGuard(int[] zaloPids) {
-    pids = zaloPids; timeBeginPeriod(1);
+    pids = zaloPids; helper = Spawn(); timeBeginPeriod(1);
     var first = Front(); own = IsZalo(first); if (!own) back = first;
     var th = new System.Threading.Thread(() => {
       bool held = false;
@@ -74,11 +94,11 @@ public static class BiWin {
         held = mouse;
         if (Down(91) || Down(92) || (Down(18) && Down(9))) chose = now;
         var fg = Front();
-        if (fg != IntPtr.Zero && !IsZalo(fg)) { back = fg; own = false; }
+        if (fg != IntPtr.Zero && !IsZalo(fg)) { tries = 0; back = fg; own = false; }
         else if (fg != IntPtr.Zero && !own) {
           bool nearClick = now - System.Threading.Interlocked.Read(ref clicked) <= 1500;
           if (now - chose < 1000 || (!nearClick && Idle() < 500)) own = true;
-          else { Steals++; SetForegroundWindow(back); }
+          else { Steals++; GiveBack(); }
         }
         System.Threading.Thread.Sleep(2);
       }
@@ -87,7 +107,7 @@ public static class BiWin {
   }
   // Cuối lượt: Zalo không được còn ở trước, trừ khi người dùng tự mở nó.
   public static bool Returned() {
-    for (int i = 0; i < 50; i++) { if (own || !ZaloFront()) return true; SetForegroundWindow(back); System.Threading.Thread.Sleep(20); }
+    for (int i = 0; i < 100; i++) { if (own || !ZaloFront()) return true; GiveBack(); System.Threading.Thread.Sleep(20); }
     return false;
   }
   // Đang giữ nút chuột (rê, chọn chữ) cũng là đang thao tác.
