@@ -45,6 +45,30 @@ public static class BiWin {
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int g, uint f);
+  [DllImport("user32.dll")] static extern short GetAsyncKeyState(int k);
+  [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint ms);
+  // Luồng canh: mở chat có thể làm Zalo tự nhảy lên trước, có khi trễ hơn 100 ms. Trong 1,5 giây sau mỗi lần bấm
+  // mà Zalo lên trước thì trả ngay cửa sổ người dùng đang làm việc, trừ khi chính họ bấm chuột hoặc Alt+Tab sang Zalo.
+  static long clicked = -100000; public static int Steals; static IntPtr back;
+  static readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+  public static void MarkClick() { System.Threading.Interlocked.Exchange(ref clicked, clock.ElapsedMilliseconds); }
+  public static void StartGuard(IntPtr zalo) {
+    timeBeginPeriod(1);
+    var th = new System.Threading.Thread(() => {
+      bool front = GetForegroundWindow() == zalo;
+      while (true) {
+        var fg = GetForegroundWindow();
+        if (fg != zalo) { if (fg != IntPtr.Zero) { back = fg; front = false; } }
+        else if (!front) {
+          bool user = (GetAsyncKeyState(1) & 0x8000) != 0 || (GetAsyncKeyState(18) & 0x8000) != 0;
+          if (user || clock.ElapsedMilliseconds - System.Threading.Interlocked.Read(ref clicked) > 1500) front = true;
+          else { Steals++; SetForegroundWindow(back); }
+        }
+        System.Threading.Thread.Sleep(2);
+      }
+    });
+    th.IsBackground = true; th.Priority = System.Threading.ThreadPriority.AboveNormal; th.Start();
+  }
   public static uint Idle() { var l = new LII(); l.s = 8; GetLastInputInfo(ref l); return unchecked((uint)Environment.TickCount - l.t); }
   public static void Escape() { keybd_event(27, 0, 0, UIntPtr.Zero); keybd_event(27, 0, 2, UIntPtr.Zero); }
   // Thông báo nổi của Zalo cũng mang tên "Zalo": chọn cửa sổ lớn nhất theo kích thước khi không thu nhỏ.
@@ -112,34 +136,27 @@ function ConvertTo-Plain([string]$t) { (($t.Normalize('FormD') -replace '\p{M}',
 function Test-Time { $clock.Elapsed.TotalSeconds -lt $BudgetSec }
 
 # ---- Tôn trọng người đang dùng máy ----
-# Người dùng làm việc ở cửa sổ khác thì đọc tiếp ở nền. Chỉ chờ tay nghỉ khi họ đang ở chính Zalo,
-# hoặc khi đã thấy một lần bấm làm Zalo nhảy lên trước (để phím đang gõ không rơi vào ô chat).
-function Test-Busy([int]$ms) {
-  if ([BiWin]::Idle() -ge $ms) { return $false }
-  $script:steals -or [BiWin]::GetForegroundWindow() -eq $script:hwnd
-}
-function Wait-Idle([int]$ms) {
+# Người dùng làm việc ở cửa sổ khác thì đọc tiếp ở nền: chỉ bấm vào khoảng nghỉ tay ngắn (0,4 giây),
+# để nếu Zalo nhảy lên trước thì luồng canh kịp trả cửa sổ lại và phím đang gõ không rơi vào ô chat.
+# Khi họ đang ở chính Zalo thì chờ nghỉ tay lâu hơn.
+function Wait-Idle([int]$zaloMs, [int]$limit = 10000) {
   $w = [Diagnostics.Stopwatch]::StartNew()
-  while (Test-Busy $ms) { if ($w.ElapsedMilliseconds -gt 10000) { return $false }; Start-Sleep -Milliseconds 100 }
-  $true
-}
-function Restore-Focus {
-  if ($script:prevFg -ne [IntPtr]::Zero -and $script:prevFg -ne $script:hwnd -and [BiWin]::GetForegroundWindow() -eq $script:hwnd) { [void][BiWin]::SetForegroundWindow($script:prevFg) }
+  while ($true) {
+    $need = 400; if ([BiWin]::GetForegroundWindow() -eq $script:hwnd) { $need = $zaloMs }
+    if ([BiWin]::Idle() -ge $need) { return $true }
+    if ($w.ElapsedMilliseconds -gt $limit) { return $false }
+    Start-Sleep -Milliseconds 20
+  }
 }
 # Cổng duy nhất để bấm. $kind quyết định class được phép; phần tử được đọc lại ngay trước khi bấm.
 $Allowed = @{ row = '\bconv-item\b.*\bconv-rel\b'; label = '^zmenu-item\s.*--NORMAL'; open = '\bfa-icon-solid-down\b'; clear = '\bfa-solid-close close\b' }
 function Invoke-Safe($node, [string]$kind, [switch]$Cleanup) {
-  if (!$Cleanup -and !(Wait-Idle 700)) { Stop-With 'USER_BUSY' 'Người dùng đang thao tác.' }
   if ($node.El.Current.ClassName -cnotmatch $Allowed[$kind]) { Stop-With 'UNKNOWN_LAYOUT' "Phần tử đã đổi trước khi bấm ($kind)." }
-  $fg = [BiWin]::GetForegroundWindow(); $background = $fg -ne $script:hwnd; if ($background) { $script:prevFg = $fg }
-  $node.El.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-  $w = [Diagnostics.Stopwatch]::StartNew()
-  do {
-    if ($background -and [BiWin]::GetForegroundWindow() -eq $script:hwnd) { $script:steals = $true; Restore-Focus }
-    Start-Sleep -Milliseconds 5
-  } while ($w.ElapsedMilliseconds -lt 80)
+  $pattern = $node.El.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
+  # Lúc dọn dẹp vẫn phải bỏ được bộ lọc, nên hết 4 giây thì bấm luôn (nút lọc không làm Zalo nhảy lên trước).
+  if ($Cleanup) { [void](Wait-Idle 700 4000) } elseif (!(Wait-Idle 700)) { Stop-With 'USER_BUSY' 'Người dùng đang thao tác.' }
+  [BiWin]::MarkClick(); $pattern.Invoke(); [BiWin]::MarkClick()
 }
-
 # ---- Bộ lọc nhãn ----
 function Get-Filter($s) {
   $p = Find-Node $s '\blabel-filter-preview\b'; if (!$p) { Stop-With 'UNKNOWN_LAYOUT' 'Không thấy nút Phân loại.' }
@@ -331,7 +348,7 @@ function Read-Chats([datetime]$from, [datetime]$to) {
   , $chats
 }
 
-$script:hwnd = [IntPtr]::Zero; $script:prevFg = [IntPtr]::Zero; $script:busy = $false; $script:steals = $false
+$script:hwnd = [IntPtr]::Zero; $script:busy = $false
 $wasMin = $false; $origLabel = ''; $origKey = $null; $touched = $false; $result = $null
 try {
   $now = Get-Date; $to = $now.Date.AddDays(1)
@@ -347,7 +364,7 @@ try {
   $script:hwnd = [BiWin]::FindMain([int[]]$procs.Id)
   if ($script:hwnd -eq [IntPtr]::Zero) { Stop-With 'ZALO_NOT_RUNNING' 'Không thấy cửa sổ chính của Zalo.' }
   if (!(Wait-Idle 2000)) { Stop-With 'USER_BUSY' 'Người dùng đang thao tác.' }
-  $script:prevFg = [BiWin]::GetForegroundWindow(); $wasMin = [BiWin]::IsIconic($script:hwnd)
+  [BiWin]::StartGuard($script:hwnd); $wasMin = [BiWin]::IsIconic($script:hwnd)
   $script:root = [Windows.Automation.AutomationElement]::FromHandle($script:hwnd)
   # Chromium chỉ dựng cây trợ năng sau lần hỏi đầu tiên.
   if (!(Wait-Until { Find-Node (Get-Snap) '' '^conversationList$' } 8000)) {
@@ -378,9 +395,9 @@ try {
       Reset-ListTop
       # Mở lại chat lúc đầu nếu còn thấy và không có tin chưa đọc.
       $back = Get-Rows (Get-Snap) | Where-Object { $_.key -eq $origKey } | Select-Object -First 1
-      if ($back -and !$back.selected -and !$back.unread -and !(Test-Busy 3000)) { Invoke-Safe $back.node 'row' -Cleanup }
+      if ($back -and !$back.selected -and !$back.unread -and [BiWin]::Idle() -ge 3000) { Invoke-Safe $back.node 'row' -Cleanup }
     } catch { Add-Warning 'Chưa trả Zalo về đúng trạng thái ban đầu.' }
-    if ($script:steals) { Restore-Focus }
+    Start-Sleep -Milliseconds 300   # luồng canh bắt nốt lần nhảy lên trễ của lượt bấm cuối
     if ($wasMin -and [BiWin]::GetForegroundWindow() -ne $script:hwnd -and ![BiWin]::IsIconic($script:hwnd)) { [void][BiWin]::ShowWindow($script:hwnd, 7) }
   }
 }
