@@ -44,3 +44,68 @@ test('nhãn giờ của Zalo so với khoảng cần đọc', { skip: process.pl
   });
   assert.deepEqual(p.stdout.trim().split(','), CASES.map((c) => c[2]), p.stderr);
 });
+
+// Các trạng thái lúc Zalo đang tải, đăng nhập, ở mục khác: dựng cây giao diện giả, chạy đúng các hàm chờ của bộ đọc.
+const waitScript = String.raw`
+$ast = [Management.Automation.Language.Parser]::ParseFile($env:BI_READER, [ref]$null, [ref]$null)
+foreach ($n in $ast.FindAll({ param($x) $x -is [Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
+  if ($n.Name -notin 'Initialize-Native', 'Get-Snap', 'Get-ZaloAge', 'Write-Result') { . ([scriptblock]::Create($n.Extent.Text)) }
+}
+Add-Type -TypeDefinition 'using System; public static class BiWin { public static int Hidden; public static IntPtr FindMain(int[] p) { return Hidden-- > 0 ? IntPtr.Zero : new IntPtr(7); } }'
+Add-Type -AssemblyName UIAutomationClient
+$Allowed = @{ row = '\bconv-item\b.*\bconv-rel\b'; tab = '\btab-item\b'; search = '\bz--btn--v2\b.*\bbtn-tertiary-neutral\b.*\bgrid-item\b' }
+$FreshSec = 90; $SettleSec = 0.6
+# Mỗi nút: độ sâu, class, id, chữ (có chữ là nút văn bản).
+function New-Tree($rows) {
+  $l = New-Object Collections.ArrayList
+  foreach ($r in $rows) { [void]$l.Add([pscustomobject]@{ I = $l.Count; End = 0; Depth = $r[0]; Cls = $r[1]; Id = $r[2]; Name = [string]$r[3]; IsText = [bool]$r[3]; IsPassword = $r[1] -eq 'pw'; Top = 0; Bottom = 10; El = $null }) }
+  for ($i = 0; $i -lt $l.Count; $i++) { $j = $i + 1; while ($j -lt $l.Count -and $l[$j].Depth -gt $l[$i].Depth) { $j++ }; $l[$i].End = $j }
+  , $l
+}
+function New-Nav($icon) { @(1, 'nav__tabs', 'main-tab'), @(2, 'clickable leftbar-tab flx rel selected', ''), @(3, $icon, ''), @(2, 'clickable leftbar-tab flx rel', ''), @(3, 'fa fa-Setting_28_Line', '') }
+$chats = New-Nav 'fa fa-Message_28_Filled'
+$bar = @(1, 'flx', 'sidebarNav'), @(2, 'h100 tab-item selected', ''), @(3, '', '', 'Tat ca'), @(2, 'filter-preview-v2 label-filter-preview', '')
+$trees = @{
+  boot = New-Tree @(, @(0, 'Chrome_WidgetWin_1', ''))
+  ready = New-Tree (@(, @(0, '', '')) + $chats + $bar + @(@(2, 'ReactVirtualized__Grid', 'conversationList'), @(3, 'conv-item conv-rel', ''), @(4, 'truncate', ''), @(5, '', '', 'A')))
+  empty = New-Tree (@(, @(0, '', '')) + $chats + $bar + @(, @(2, 'fa fa-empty-list', '')))
+  nolist = New-Tree (@(, @(0, '', '')) + $chats + $bar)
+  contact = New-Tree (@(, @(0, '', '')) + (New-Nav 'fa fa-Contact_28_Filled'))
+  search = New-Tree (@(, @(0, '', '')) + $chats + $bar + @(@(2, 'gridv2', 'contact-search'), @(3, 'z--btn--v2 btn-tertiary-neutral medium grid-item', ''), @(4, '', '', 'Dong'), @(2, 'virtualized', 'conversationList'), @(2, 'win32', 'searchResultList'), @(3, 'win32', 'searchResultList')))
+  login = New-Tree @(@(0, '', ''), @(1, 'pw', ''))
+}
+$script:step = 0
+function Get-Snap { $k = $script:plan[[Math]::Min($script:step, $script:plan.Count - 1)]; $script:step++; if ($k -eq 'boom') { throw 'gone' }; , $trees[$k] }
+function Get-ZaloAge($p) { $script:age }
+function Invoke-Safe($node, $kind) { $script:clicks += $kind }
+function Get-Process { [pscustomobject]@{ Id = 1 } }
+$out = foreach ($c in ($env:BI_CASES | ConvertFrom-Json)) {
+  $script:plan = @($c.plan); $script:age = $c.age; $script:step = 0; $script:clicks = @(); $script:root = 1; $script:hwnd = [IntPtr]7
+  [BiWin]::Hidden = [int]$c.hidden; $ReadySec = $c.limit; $clock = [Diagnostics.Stopwatch]::StartNew()
+  try { if ($c.hidden) { $script:hwnd = Wait-Window }; Wait-Ready @(1); (@('ready') + $script:clicks) -join '+' } catch { if ($_.Exception.Data['code']) { $_.Exception.Data['code'] } else { "$_" } }
+}
+$out -join ','`;
+
+const WAITS = [
+  { name: 'đã sẵn sàng', plan: ['ready'], want: 'ready' },
+  { name: 'vừa mở, danh sách hiện dần', plan: ['boot', 'boot', 'nolist', 'ready'], age: 16, want: 'ready' },
+  { name: 'thoáng qua màn hình đăng nhập', plan: ['login', 'contact', 'ready'], age: 16, want: 'ready' },
+  { name: 'danh sách trống vẫn là sẵn sàng', plan: ['empty'], want: 'ready' },
+  { name: 'đang ở Danh bạ', plan: ['contact'], want: 'NOT_IN_CHATS' },
+  { name: 'ô tìm kiếm còn mở thì đóng một lần', plan: ['search', 'search', 'search', 'ready'], want: 'ready+search' },
+  { name: 'ô tìm kiếm không đóng được', plan: ['search'], want: 'NOT_IN_CHATS' },
+  { name: 'chưa đăng nhập', plan: ['login'], want: 'ZALO_LOCKED' },
+  { name: 'tải quá hạn', plan: ['boot'], limit: 0.7, want: 'ZALO_LOADING' },
+  { name: 'vừa mở mà chưa có danh sách', plan: ['nolist'], age: 16, limit: 0.7, want: 'ZALO_LOADING' },
+  { name: 'chạy lâu mà không có danh sách', plan: ['nolist'], limit: 0.7, want: 'UNKNOWN_LAYOUT' },
+  { name: 'ẩn ở khay', plan: ['ready'], hidden: 99, want: 'ZALO_HIDDEN' },
+  { name: 'vừa mở, cửa sổ hiện sau', plan: ['ready'], age: 5, hidden: 3, want: 'ready' },
+];
+
+test('chờ Zalo tải xong và gọi đúng tên trạng thái', { skip: process.platform !== 'win32' }, () => {
+  const p = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '-'], {
+    encoding: 'utf8', input: `& {${waitScript}\n}\n\n`.replace(/^#.*$/gm, ''),
+    env: { ...process.env, BI_READER: reader, BI_CASES: JSON.stringify(WAITS.map(({ plan, age = 9999, hidden = 0, limit = 25 }) => ({ plan, age, hidden, limit }))) },
+  });
+  assert.deepEqual(p.stdout.trim().split(','), WAITS.map((c) => c.want), p.stderr);
+});
