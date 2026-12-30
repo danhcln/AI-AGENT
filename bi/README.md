@@ -21,12 +21,12 @@ Stdout là đúng một đối tượng JSON UTF-8 (không BOM), mã thoát 0 c�
 
 ```json
 {"ok":true,"label":"Khách hàng","day":"today","read_at":"2026-12-30T11:20:00+07:00","warnings":[],
- "scan":{"rows":5,"in_range":1,"list_end":true},
+ "scan":{"rows":5,"in_range":1,"list_end":true,"empty_label":false},
  "chats":[{"name":"A","is_group":false,"time_text":"3 giờ","preview":"...","unread":0,"opened":true,"truncated":false,
    "messages":[{"from":"me","day":"Hôm nay","time":"08:29","kind":"text","text":"..."}]}]}
 ```
 
-- `scan`: số hàng đã thấy, số hàng có nhãn giờ trong khoảng, đã xem tới hết phần cần xem chưa. `chats` rỗng mà `scan` không xác nhận thì Bi báo đọc hụt, không nói là không có tin.
+- `scan`: số hàng đã thấy, số hàng có nhãn giờ trong khoảng, đã xem tới hết phần cần xem chưa, nhãn có đang chưa gắn cho chat nào không (`empty_label`). `chats` rỗng mà `scan` không xác nhận thì Bi báo đọc hụt, không nói là không có tin.
 - `from`: `me` hoặc tên người gửi. `kind`: `text|image|sticker|file|link|call|other`. `time` có thể `null`.
 - Lỗi: `{"ok":false,"error":"<mã>","message":"..."}` với mã `ZALO_NOT_RUNNING|ZALO_LOCKED|LABEL_NOT_FOUND|USER_BUSY|UNKNOWN_LAYOUT|INTERNAL`.
 

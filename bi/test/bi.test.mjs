@@ -187,6 +187,8 @@ test('danh sách trống: phân biệt không có tin với đọc hụt', async
     r = bad;
     assert.equal((await say()).error, 'EMPTY_READ');
   }
+  r = { ...seen, label: 'Bạn bè', warnings: ['x'], scan: { rows: 0, in_range: 0, list_end: true, empty_label: true } };
+  assert.match((await say()).text, /nhãn Bạn bè chưa gắn cho cuộc trò chuyện nào/);
   assert.equal(calls.brain.length, 0);
   await s.stop();
 });
