@@ -11,6 +11,7 @@ const LABELS = [['Khách hàng', '#d91b1b'], ['Đồng nghiệp', '#0068ff'], ['
 const log = $('log');
 let messages = [];
 let busy = false;
+let online = true;
 
 const el = (tag, cls, text) => {
   const n = document.createElement(tag);
@@ -83,11 +84,11 @@ function past() {
   }
   if (!list.length) nav.append(el('p', 'none', words ? 'Không có câu hỏi nào khớp.' : 'Câu bạn hỏi Bi sẽ nằm ở đây.'));
 }
-function setBusy(on, text) {
+function setBusy(on) {
   busy = on;
   document.body.classList.toggle('busy', on);
-  $('state').textContent = on ? 'Đang làm việc' : text ?? 'Sẵn sàng';
-  $('send').disabled = on;
+  $('state').textContent = on ? 'Đang làm việc' : online ? 'Sẵn sàng' : 'Mất kết nối, đang nối lại';
+  $('send').disabled = on || !online;
   for (const b of $('quick').children) b.disabled = on;
 }
 
@@ -133,7 +134,7 @@ q.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !
 $('form').addEventListener('submit', (e) => {
   e.preventDefault();
   const text = q.value;
-  if (busy || !text.trim()) return;
+  if (busy || !online || !text.trim()) return;
   q.value = ''; grow();
   ask(text);
 });
@@ -167,20 +168,28 @@ $('theme').onclick = () => {
 system.addEventListener('change', paintTheme);
 paintTheme();
 
+// Giữ kết nối với chương trình Bi. Mất kết nối (máy ngủ, mạng tạm dừng) thì thử lại mãi, nối được là dùng tiếp.
+function setOnline(on) {
+  if (online === on) return;
+  online = on;
+  $('send').disabled = !on || busy;
+  $('state').textContent = !on ? 'Mất kết nối, đang nối lại' : busy ? 'Đang làm việc' : 'Sẵn sàng';
+}
 async function keepAlive() {
-  for (let miss = 0; miss < 5;) {
+  for (let miss = 0; ;) {
     try {
       const r = await fetch('/api/alive', { headers: auth });
-      if (!r.ok) break;
-      miss = 0;
-      const rd = r.body.getReader();
-      while (!(await rd.read()).done);
+      if (r.ok) {
+        miss = 0;
+        setOnline(true);
+        const rd = r.body.getReader();
+        while (!(await rd.read()).done);
+      }
     } catch { /* thử lại bên dưới */ }
     miss += 1;
-    await new Promise((ok) => setTimeout(ok, 1000));
+    if (miss > 3) setOnline(false);
+    await new Promise((ok) => setTimeout(ok, miss > 10 ? 5000 : 1000));
   }
-  setBusy(false, 'Mất kết nối, mở lại Bi');
-  $('send').disabled = true;
 }
 
 const first = await fetch('/api/history', { headers: auth }).catch(() => null);

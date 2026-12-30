@@ -149,3 +149,15 @@ test('đóng cửa sổ thì chương trình tự thoát', async () => {
   assert.equal(idle, 1);
   await s.stop();
 });
+
+test('máy ngủ dậy thì chờ cửa sổ nối lại, không tự thoát ngay', async () => {
+  let idle = 0;
+  let clock = 0;
+  const { s } = await up({ onIdle: () => { idle++; }, idleMs: 60, now: () => clock });
+  clock = 3_600_000; // hẹn giờ reo khi đồng hồ đã nhảy một tiếng
+  await new Promise((ok) => setTimeout(ok, 90));
+  assert.equal(idle, 0);
+  await new Promise((ok) => setTimeout(ok, 80));
+  assert.equal(idle, 1);
+  await s.stop();
+});

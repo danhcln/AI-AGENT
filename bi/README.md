@@ -7,7 +7,7 @@ Chạy: `node bi/app.mjs` (mở cửa sổ riêng). Kiểm thử: `npm run test:
 1. `intent.mjs` hiểu câu hỏi (nhãn, ngày, tên người) bằng quy tắc, không tốn hạn mức.
 2. `zalo-reader.ps1` đọc cửa sổ Zalo bằng Windows UI Automation và in JSON.
 3. `brain.mjs` gọi `claude -p` (gói thuê bao, không API key) với **không công cụ nào**: tin nhắn là dữ liệu, không thể khiến Bi làm gì.
-4. `server.mjs` phục vụ giao diện, chỉ nghe `127.0.0.1`, cần token.
+4. `server.mjs` phục vụ giao diện, chỉ nghe `127.0.0.1`, cần token. Đóng hết cửa sổ khoảng 3 phút thì tự thoát; máy ngủ dậy thì cửa sổ tự nối lại.
 
 ## Hợp đồng của `zalo-reader.ps1`
 Gọi: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File bi/zalo-reader.ps1 -Label "Khách hàng" -Day today -Person "" -MaxChats 12 [-PreviewOnly] [-SkipUnread]`

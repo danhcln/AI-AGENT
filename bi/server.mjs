@@ -14,7 +14,7 @@ const FILES = {
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const KEEP_READ_MS = 30 * 60 * 1000; // dữ liệu Zalo vừa đọc chỉ giữ trong RAM để trả lời câu hỏi nối tiếp
 
-export function createBiServer({ webDir, store, read, brain, token = randomBytes(24).toString('hex'), now = () => Date.now(), onIdle = null, idleMs = 60_000 }) {
+export function createBiServer({ webDir, store, read, brain, token = randomBytes(24).toString('hex'), now = () => Date.now(), onIdle = null, idleMs = 180_000 }) {
   let port = 0;
   let busy = false;
   let last = null; // { reads, at }
@@ -23,7 +23,12 @@ export function createBiServer({ webDir, store, read, brain, token = randomBytes
   const checkIdle = () => {
     clearTimeout(idleTimer);
     if (!onIdle || windows.size || busy) return;
-    idleTimer = setTimeout(() => { if (!windows.size && !busy) onIdle(); }, idleMs);
+    const due = now() + idleMs;
+    idleTimer = setTimeout(() => {
+      if (windows.size || busy) return;
+      // Hẹn giờ reo trễ nhiều nghĩa là máy vừa ngủ dậy: chờ thêm một lượt để cửa sổ kịp nối lại.
+      if (now() - due > idleMs / 2) checkIdle(); else onIdle();
+    }, idleMs);
     idleTimer.unref?.();
   };
 
