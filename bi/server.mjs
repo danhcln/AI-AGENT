@@ -54,7 +54,7 @@ export function createBiServer({ webDir, store, read, brain, token = randomBytes
     const finish = (text, extra) => send({ type: 'done', message: store.add('bi', text, extra) });
     let reads = [];
     if (intent.needsZalo) {
-      send({ type: 'status', text: `Bi đang mở Zalo để đọc ${describeRead(intent)}. Bạn đừng chạm chuột vài giây nhé.` });
+      send({ type: 'status', text: `Bi đang đọc ${describeRead(intent)} ở nền. Bạn cứ làm việc khác nhé.` });
       for (const label of intent.labels.length ? intent.labels : ['']) {
         const r = await read({ label, day: intent.day, person: intent.person });
         if (!r.ok) return finish(readerMessage(r.error), { error: r.error });

@@ -112,9 +112,15 @@ function ConvertTo-Plain([string]$t) { (($t.Normalize('FormD') -replace '\p{M}',
 function Test-Time { $clock.Elapsed.TotalSeconds -lt $BudgetSec }
 
 # ---- Tôn trọng người đang dùng máy ----
+# Người dùng làm việc ở cửa sổ khác thì đọc tiếp ở nền. Chỉ chờ tay nghỉ khi họ đang ở chính Zalo,
+# hoặc khi đã thấy một lần bấm làm Zalo nhảy lên trước (để phím đang gõ không rơi vào ô chat).
+function Test-Busy([int]$ms) {
+  if ([BiWin]::Idle() -ge $ms) { return $false }
+  $script:steals -or [BiWin]::GetForegroundWindow() -eq $script:hwnd
+}
 function Wait-Idle([int]$ms) {
   $w = [Diagnostics.Stopwatch]::StartNew()
-  while ([BiWin]::Idle() -lt $ms) { if ($w.ElapsedMilliseconds -gt 10000) { return $false }; Start-Sleep -Milliseconds 100 }
+  while (Test-Busy $ms) { if ($w.ElapsedMilliseconds -gt 10000) { return $false }; Start-Sleep -Milliseconds 100 }
   $true
 }
 function Restore-Focus {
@@ -125,9 +131,13 @@ $Allowed = @{ row = '\bconv-item\b.*\bconv-rel\b'; label = '^zmenu-item\s.*--NOR
 function Invoke-Safe($node, [string]$kind, [switch]$Cleanup) {
   if (!$Cleanup -and !(Wait-Idle 700)) { Stop-With 'USER_BUSY' 'Người dùng đang thao tác.' }
   if ($node.El.Current.ClassName -cnotmatch $Allowed[$kind]) { Stop-With 'UNKNOWN_LAYOUT' "Phần tử đã đổi trước khi bấm ($kind)." }
-  $fg = [BiWin]::GetForegroundWindow(); if ($fg -ne $script:hwnd) { $script:prevFg = $fg }
+  $fg = [BiWin]::GetForegroundWindow(); $background = $fg -ne $script:hwnd; if ($background) { $script:prevFg = $fg }
   $node.El.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-  Start-Sleep -Milliseconds 60; Restore-Focus
+  $w = [Diagnostics.Stopwatch]::StartNew()
+  do {
+    if ($background -and [BiWin]::GetForegroundWindow() -eq $script:hwnd) { $script:steals = $true; Restore-Focus }
+    Start-Sleep -Milliseconds 5
+  } while ($w.ElapsedMilliseconds -lt 80)
 }
 
 # ---- Bộ lọc nhãn ----
@@ -313,7 +323,7 @@ function Read-Chats([datetime]$from, [datetime]$to) {
         } else { Add-Warning 'Có cuộc trò chuyện không mở được, chỉ có dòng xem trước.' }
       } catch {
         if ($_.Exception.Data['code'] -ne 'USER_BUSY') { throw }
-        $script:busy = $true; Add-Warning 'Bạn dùng máy giữa chừng nên một số cuộc chỉ có dòng xem trước.'
+        $script:busy = $true; Add-Warning 'Bạn dùng Zalo giữa chừng nên một số cuộc chỉ có dòng xem trước.'
       }
     }
     [void]$chats.Add($c)
@@ -321,7 +331,7 @@ function Read-Chats([datetime]$from, [datetime]$to) {
   , $chats
 }
 
-$script:hwnd = [IntPtr]::Zero; $script:prevFg = [IntPtr]::Zero; $script:busy = $false
+$script:hwnd = [IntPtr]::Zero; $script:prevFg = [IntPtr]::Zero; $script:busy = $false; $script:steals = $false
 $wasMin = $false; $origLabel = ''; $origKey = $null; $touched = $false; $result = $null
 try {
   $now = Get-Date; $to = $now.Date.AddDays(1)
@@ -368,10 +378,10 @@ try {
       Reset-ListTop
       # Mở lại chat lúc đầu nếu còn thấy và không có tin chưa đọc.
       $back = Get-Rows (Get-Snap) | Where-Object { $_.key -eq $origKey } | Select-Object -First 1
-      if ($back -and !$back.selected -and !$back.unread) { Invoke-Safe $back.node 'row' -Cleanup }
+      if ($back -and !$back.selected -and !$back.unread -and !(Test-Busy 3000)) { Invoke-Safe $back.node 'row' -Cleanup }
     } catch { Add-Warning 'Chưa trả Zalo về đúng trạng thái ban đầu.' }
-    Restore-Focus
-    if ($wasMin -and ![BiWin]::IsIconic($script:hwnd)) { [void][BiWin]::ShowWindow($script:hwnd, 7) }
+    if ($script:steals) { Restore-Focus }
+    if ($wasMin -and [BiWin]::GetForegroundWindow() -ne $script:hwnd -and ![BiWin]::IsIconic($script:hwnd)) { [void][BiWin]::ShowWindow($script:hwnd, 7) }
   }
 }
 if ($result.ok) { $result.warnings = [string[]]@($warnings) }

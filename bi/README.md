@@ -28,4 +28,8 @@ Stdout là đúng một đối tượng JSON UTF-8 (không BOM), mã thoát 0 c�
 - `from`: `me` hoặc tên người gửi. `kind`: `text|image|sticker|file|link|call|other`. `time` có thể `null`.
 - Lỗi: `{"ok":false,"error":"<mã>","message":"..."}` với mã `ZALO_NOT_RUNNING|ZALO_LOCKED|LABEL_NOT_FOUND|USER_BUSY|UNKNOWN_LAYOUT|INTERNAL`.
 
-Quy tắc: chỉ đọc. Không gõ vào ô chat, không gửi, không thả cảm xúc, không gọi, không đổi nhãn, không bấm link. Xong thì bỏ lọc, trả con trỏ chuột, cửa sổ trước đó và trạng thái thu nhỏ về như cũ.
+Quy tắc: chỉ đọc. Không gõ vào ô chat, không gửi, không thả cảm xúc, không gọi, không đổi nhãn, không bấm link. Xong thì bỏ lọc, trả cửa sổ trước đó và trạng thái thu nhỏ về như cũ.
+
+Chạy nền: người dùng làm việc ở cửa sổ khác thì bộ đọc không chờ. `USER_BUSY` chỉ khi họ đang thao tác trong chính Zalo, hoặc khi một lần bấm đã làm Zalo nhảy lên trước.
+
+Model mặc định là `haiku` (đỡ tốn hạn mức nhất); đổi bằng biến môi trường `BI_MODEL`.

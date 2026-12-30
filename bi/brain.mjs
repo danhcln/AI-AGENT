@@ -14,7 +14,7 @@ Quy tắc:
 - Không có khối <zalo> thì dựa vào cuộc trò chuyện; nếu thiếu dữ liệu thì bảo người dùng hỏi kèm nhãn hoặc tên người để Bi đọc lại Zalo.
 - Định dạng: chỉ dùng đoạn văn ngắn, gạch đầu dòng "- " và **in đậm**. Không bảng, không tiêu đề.`;
 
-const HISTORY_TURNS = 12;
+const HISTORY_TURNS = 6; // ít lượt cũ để đỡ tốn hạn mức
 const MAX_DATA = 60_000;
 
 export function buildPrompt({ question, history = [], reads = [], now = new Date() }) {
@@ -37,7 +37,7 @@ export function brainArgs(model) {
     '--no-session-persistence', '--disable-slash-commands', '--strict-mcp-config', '--setting-sources', 'project', '--tools', '', '--system-prompt', SYSTEM];
 }
 
-export function createBrain({ workDir, claudeBin = process.env.CLAUDE_BIN || 'claude', model = process.env.BI_MODEL || 'sonnet', timeoutMs = 120_000, keepEnv = [] }) {
+export function createBrain({ workDir, claudeBin = process.env.CLAUDE_BIN || 'claude', model = process.env.BI_MODEL || 'haiku', timeoutMs = 120_000, keepEnv = [] }) {
   mkdirSync(workDir, { recursive: true });
   return async ({ onDelta, ...ctx }) => {
     const r = await runClaude({

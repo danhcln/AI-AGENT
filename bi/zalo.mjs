@@ -7,7 +7,7 @@ const READER_ERRORS = {
   ZALO_NOT_RUNNING: 'Bi không thấy app Zalo đang chạy. Bạn mở Zalo và đăng nhập rồi hỏi lại nhé.',
   ZALO_LOCKED: 'Zalo đang bị khóa hoặc chưa đăng nhập. Bạn mở khóa rồi hỏi lại Bi nhé.',
   LABEL_NOT_FOUND: 'Bi không tìm thấy nhãn đó trong mục Phân loại của Zalo.',
-  USER_BUSY: 'Bạn đang dùng chuột hoặc bàn phím nên Bi chưa đọc Zalo. Hỏi lại rồi để yên máy vài giây giúp Bi nhé.',
+  USER_BUSY: 'Bạn đang dùng Zalo nên Bi chưa đọc được. Bạn chuyển sang cửa sổ khác rồi hỏi lại Bi nhé.',
   UNKNOWN_LAYOUT: 'Giao diện Zalo khác với lúc Bi được lập trình nên Bi chưa đọc được. Bộ đọc cần được cập nhật.',
   TIMEOUT: 'Bi đọc Zalo quá lâu nên đã dừng lại. Bạn thử hỏi hẹp hơn, ví dụ một nhãn trong hôm nay.',
   INTERNAL: 'Bi gặp lỗi khi đọc Zalo.',
