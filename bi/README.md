@@ -1,0 +1,31 @@
+# Bi, trợ lý cá nhân đọc Zalo
+
+Cửa sổ riêng trên máy Windows: hỏi "Bi ơi, hôm nay khách hàng có nhắn gì không", Bi đọc app Zalo đã cài (chỉ đọc) rồi tóm tắt.
+Chạy: `node bi/app.mjs` (mở cửa sổ riêng). Kiểm thử: `npm run test:bi`. Dữ liệu trò chuyện: `data/bi/` (không vào git).
+
+## Luồng
+1. `intent.mjs` hiểu câu hỏi (nhãn, ngày, tên người) bằng quy tắc, không tốn hạn mức.
+2. `zalo-reader.ps1` đọc cửa sổ Zalo bằng Windows UI Automation và in JSON.
+3. `brain.mjs` gọi `claude -p` (gói thuê bao, không API key) với **không công cụ nào**: tin nhắn là dữ liệu, không thể khiến Bi làm gì.
+4. `server.mjs` phục vụ giao diện, chỉ nghe `127.0.0.1`, cần token.
+
+## Hợp đồng của `zalo-reader.ps1`
+Gọi: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File bi/zalo-reader.ps1 -Label "Khách hàng" -Day today -Person "" -MaxChats 12 [-PreviewOnly] [-SkipUnread]`
+
+- `-Label`: tên nhãn đúng như trong bộ lọc "Phân loại"; rỗng là mọi cuộc trò chuyện.
+- `-Day`: `today`, `yesterday` hoặc số ngày gần đây (`3`, `7`).
+- `-Person`: chỉ mở cuộc trò chuyện có tên chứa chuỗi này (không phân biệt hoa thường, dấu).
+- `-PreviewOnly`: chỉ đọc danh sách, không mở chat. `-SkipUnread`: không mở chat đang chưa đọc (tránh "Đã xem").
+
+Stdout là đúng một đối tượng JSON UTF-8 (không BOM), mã thoát 0 cả khi `ok:false`:
+
+```json
+{"ok":true,"label":"Khách hàng","day":"today","read_at":"2026-12-30T11:20:00+07:00","warnings":[],
+ "chats":[{"name":"A","is_group":false,"time_text":"3 giờ","preview":"...","unread":0,"opened":true,"truncated":false,
+   "messages":[{"from":"me","day":"Hôm nay","time":"08:29","kind":"text","text":"..."}]}]}
+```
+
+- `from`: `me` hoặc tên người gửi. `kind`: `text|image|sticker|file|link|call|other`. `time` có thể `null`.
+- Lỗi: `{"ok":false,"error":"<mã>","message":"..."}` với mã `ZALO_NOT_RUNNING|ZALO_LOCKED|LABEL_NOT_FOUND|USER_BUSY|UNKNOWN_LAYOUT|INTERNAL`.
+
+Quy tắc: chỉ đọc. Không gõ vào ô chat, không gửi, không thả cảm xúc, không gọi, không đổi nhãn, không bấm link. Xong thì bỏ lọc, trả con trỏ chuột, cửa sổ trước đó và trạng thái thu nhỏ về như cũ.
