@@ -20,7 +20,9 @@ function openWindow(url) {
   const edge = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles].filter(Boolean)
     .map((p) => join(p, 'Microsoft', 'Edge', 'Application', 'msedge.exe')).find(existsSync);
   if (!edge) { console.error('Không tìm thấy Microsoft Edge để mở cửa sổ Bi.'); process.exitCode = 1; return; }
-  spawn(edge, [`--app=${url}`, `--user-data-dir=${join(dir, 'window')}`, '--window-size=1040,760', '--no-first-run', '--no-default-browser-check'], { detached: true, stdio: 'ignore' }).unref();
+  // Edge tự đăng nhập theo Windows rồi đồng bộ tiện ích (AdGuard...) vào hồ sơ của Bi: tiện ích mở trang riêng và đọc được cửa sổ Bi.
+  // Tắt đồng bộ và tiện ích, dùng hồ sơ sạch; Edge thường ngày không bị ảnh hưởng.
+  spawn(edge, [`--app=${url}`, `--user-data-dir=${join(dir, 'edge')}`, '--disable-extensions', '--disable-sync', '--window-size=1040,760', '--no-first-run', '--no-default-browser-check'], { detached: true, stdio: 'ignore' }).unref();
 }
 
 async function running() {
