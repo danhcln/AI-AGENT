@@ -35,6 +35,6 @@ Quy tắc: chỉ đọc. Không gõ vào ô chat, không gửi, không thả c�
 
 Chạy nền: bộ đọc chỉ mở chat khi máy đã rảnh 5 giây (không phím, không chuột); không rảnh thì chỉ lấy dòng xem trước và có cảnh báo. Nút lọc cần nghỉ tay 1 giây, quá 10 giây không có thì trả `USER_BUSY`. Zalo tự nhảy lên trước thì cửa sổ của người dùng được trả lại.
 
-Không hiện Zalo: hiện `$OpenChats = $false`, bộ đọc không mở chat mà chỉ lấy dòng xem trước. Zalo đang mở phía sau thì cả nút lọc cũng làm nó nhảy lên, nên bộ đọc chỉ bấm khi Zalo thu nhỏ; không thì trả `ZALO_OPEN`.
+Không hiện Zalo: hiện `$OpenChats = $false`, bộ đọc không mở chat mà chỉ lấy dòng xem trước. Zalo đang mở phía sau thì cả nút lọc cũng làm nó nhảy lên, nên bộ đọc thu nhỏ Zalo trước khi bấm và để thu nhỏ luôn; không thu nhỏ được thì trả `ZALO_OPEN`.
 
 Model mặc định là `haiku` (đỡ tốn hạn mức nhất); đổi bằng biến môi trường `BI_MODEL`.

@@ -204,7 +204,12 @@ function Invoke-Safe($node, [string]$kind, [switch]$Cleanup) {
   if ($Cleanup) { [void](Wait-Idle $need) } elseif (!(Wait-Idle $need)) { Stop-With 'USER_BUSY' 'Người dùng đang thao tác.' }
   # Zalo mở phía sau thì bấm gì, kể cả nút lọc, cũng làm nó nhảy lên trên cửa sổ của người dùng (đo được 50-70 ms).
   # Đang thu nhỏ thì các nút lọc không làm nó hiện. Vì vậy chỉ bấm khi Zalo thu nhỏ, hoặc khi người dùng đang ở trong Zalo.
-  if (!$Cleanup -and ![BiWin]::IsIconic($script:hwnd) -and ![BiWin]::UserInZalo()) { Stop-With 'ZALO_OPEN' 'Zalo đang mở phía sau, bấm sẽ làm nó nhảy lên.' }
+  # Zalo đang mở phía sau thì thu nhỏ nó (không kích hoạt) rồi mới bấm, và để thu nhỏ luôn: hiện lại sẽ làm nó đè lên cửa sổ khác.
+  if (!$Cleanup -and ![BiWin]::IsIconic($script:hwnd) -and ![BiWin]::UserInZalo()) {
+    [void][BiWin]::ShowWindow($script:hwnd, 7)
+    if (!(Wait-Until { [BiWin]::IsIconic($script:hwnd) } 1500)) { Stop-With 'ZALO_OPEN' 'Zalo đang mở phía sau và không thu nhỏ được.' }
+    Start-Sleep -Milliseconds 400
+  }
   [BiWin]::MarkClick(); $pattern.Invoke(); [BiWin]::MarkClick()
 }
 # ---- Bộ lọc nhãn ----
