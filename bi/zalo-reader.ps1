@@ -1,0 +1,379 @@
+﻿# Bộ đọc app Zalo cho Bi: CHỈ ĐỌC, qua Windows UI Automation. Hợp đồng JSON: bi/README.md.
+# Không dùng chuột. Chỉ gọi Invoke lên ba loại phần tử: hàng chat, nút lọc "Phân loại", mục nhãn trong menu lọc.
+# Không gửi phím nào ngoài Escape (chỉ để đóng menu lọc, khi Zalo đang ở trước).
+param(
+  [string]$Label = '',
+  [string]$Day = 'today',
+  [string]$Person = '',
+  [int]$MaxChats = 12,
+  [switch]$PreviewOnly,
+  [switch]$SkipUnread
+)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$clock = [Diagnostics.Stopwatch]::StartNew()
+$BudgetSec = 110            # zalo.mjs dừng ở 150 giây; phải còn thời gian để bỏ lọc
+$MaxMessages = 120
+$warnings = New-Object Collections.ArrayList
+
+function Write-Result($obj) {
+  $bytes = (New-Object Text.UTF8Encoding $false).GetBytes((ConvertTo-Json $obj -Depth 8 -Compress))
+  $o = [Console]::OpenStandardOutput(); $o.Write($bytes, 0, $bytes.Length); $o.Flush()
+}
+function Stop-With([string]$code, [string]$message) { $e = New-Object Exception $message; $e.Data['code'] = $code; throw $e }
+function Add-Warning([string]$w) { if (-not $warnings.Contains($w)) { [void]$warnings.Add($w) } }
+
+function Initialize-Native {
+  Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase
+  $refs = [Windows.Automation.AutomationElement].Assembly.Location, [Windows.Automation.ControlType].Assembly.Location, [Windows.Rect].Assembly.Location
+  Add-Type -ReferencedAssemblies $refs -TypeDefinition @'
+using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Windows.Automation;
+public class BiNode { public int I, End, Depth, Parent; public string Cls, Id, Name; public bool IsText, IsPassword; public double Top, Bottom; public AutomationElement El; }
+public static class BiWin {
+  [StructLayout(LayoutKind.Sequential)] struct LII { public uint s, t; }
+  delegate bool CB(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LII l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(CB c, IntPtr l);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [StructLayout(LayoutKind.Sequential)] struct WP { public int len, flags, show, minX, minY, maxX, maxY, l, t, r, b; }
+  [DllImport("user32.dll")] static extern bool GetWindowPlacement(IntPtr h, ref WP p);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int g, uint f);
+  public static uint Idle() { var l = new LII(); l.s = 8; GetLastInputInfo(ref l); return unchecked((uint)Environment.TickCount - l.t); }
+  public static void Escape() { keybd_event(27, 0, 0, UIntPtr.Zero); keybd_event(27, 0, 2, UIntPtr.Zero); }
+  // Thông báo nổi của Zalo cũng mang tên "Zalo": chọn cửa sổ lớn nhất theo kích thước khi không thu nhỏ.
+  public static IntPtr FindMain(int[] pids) {
+    long best = 0;
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((h, l) => {
+      uint p; GetWindowThreadProcessId(h, out p);
+      if (Array.IndexOf(pids, (int)p) < 0 || !IsWindowVisible(h)) return true;
+      var s = new StringBuilder(256); GetWindowText(h, s, 256); var t = s.ToString();
+      if (t == "Zalo" || t.StartsWith("Zalo - ")) { var w = new WP(); w.len = 44; GetWindowPlacement(h, ref w); long area = (long)(w.r - w.l) * (w.b - w.t); if (area > best) { best = area; found = h; } }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+  static CacheRequest cr;
+  public static List<BiNode> Snap(AutomationElement root) {
+    if (cr == null) {
+      cr = new CacheRequest(); cr.TreeScope = TreeScope.Subtree; cr.TreeFilter = Automation.RawViewCondition;
+      cr.Add(AutomationElement.NameProperty); cr.Add(AutomationElement.ClassNameProperty); cr.Add(AutomationElement.AutomationIdProperty);
+      cr.Add(AutomationElement.ControlTypeProperty); cr.Add(AutomationElement.BoundingRectangleProperty); cr.Add(AutomationElement.IsPasswordProperty);
+    }
+    var list = new List<BiNode>(); Walk(root.GetUpdatedCache(cr), 0, -1, list); return list;
+  }
+  static void Walk(AutomationElement e, int d, int parent, List<BiNode> list) {
+    var c = e.Cached; var r = c.BoundingRectangle;
+    var n = new BiNode { I = list.Count, Depth = d, Parent = parent, Cls = c.ClassName ?? "", Id = c.AutomationId ?? "", Name = c.Name ?? "",
+      IsText = c.ControlType == ControlType.Text, IsPassword = c.IsPassword, Top = r.IsEmpty ? 0 : r.Top, Bottom = r.IsEmpty ? 0 : r.Bottom, El = e };
+    list.Add(n);
+    foreach (AutomationElement k in e.CachedChildren) Walk(k, d + 1, n.I, list);
+    n.End = list.Count;
+  }
+}
+'@
+}
+
+# ---- Cây giao diện ----
+function Get-Snap { , [BiWin]::Snap($script:root) }
+function Find-Node($s, [string]$cls, [string]$id = '', $in = $null) {
+  $a = 0; $b = $s.Count; if ($in) { $a = $in.I; $b = $in.End }
+  for ($i = $a; $i -lt $b; $i++) { $n = $s[$i]; if ((!$cls -or $n.Cls -cmatch $cls) -and (!$id -or $n.Id -cmatch $id)) { return $n } }
+}
+function Find-Nodes($s, [string]$cls, [string]$id = '', $in = $null) {
+  $a = 0; $b = $s.Count; if ($in) { $a = $in.I; $b = $in.End }
+  $r = New-Object Collections.ArrayList
+  for ($i = $a; $i -lt $b; $i++) { $n = $s[$i]; if ((!$cls -or $n.Cls -cmatch $cls) -and (!$id -or $n.Id -cmatch $id)) { [void]$r.Add($n) } }
+  , $r
+}
+# Ghép chữ nhìn thấy trong một phần tử, bỏ biểu tượng (vùng Private Use) và các nhánh có class khớp $skip.
+function Get-Text($s, $node, [string]$skip = '') {
+  if (!$node) { return '' }
+  $sb = New-Object Text.StringBuilder; $prev = $null; $i = $node.I
+  while ($i -lt $node.End) {
+    $n = $s[$i]
+    if ($skip -and $i -ne $node.I -and $n.Cls -cmatch $skip) { $i = $n.End; continue }
+    if ($n.IsText) {
+      $t = $n.Name -replace '[\uE000-\uF8FF]', ''
+      if ($t -ne '') { if ($prev -and $n.Top -ge $prev.Bottom - 2) { [void]$sb.Append("`n") }; [void]$sb.Append($t); $prev = $n }
+      $i = $n.End
+    } else { $i++ }
+  }
+  $sb.ToString().Trim()
+}
+function ConvertTo-Plain([string]$t) { (($t.Normalize('FormD') -replace '\p{M}', '') -replace '[đĐ]', 'd').ToLowerInvariant().Trim() }
+function Test-Time { $clock.Elapsed.TotalSeconds -lt $BudgetSec }
+
+# ---- Tôn trọng người đang dùng máy ----
+function Wait-Idle([int]$ms) {
+  $w = [Diagnostics.Stopwatch]::StartNew()
+  while ([BiWin]::Idle() -lt $ms) { if ($w.ElapsedMilliseconds -gt 10000) { return $false }; Start-Sleep -Milliseconds 100 }
+  $true
+}
+function Restore-Focus {
+  if ($script:prevFg -ne [IntPtr]::Zero -and $script:prevFg -ne $script:hwnd -and [BiWin]::GetForegroundWindow() -eq $script:hwnd) { [void][BiWin]::SetForegroundWindow($script:prevFg) }
+}
+# Cổng duy nhất để bấm. $kind quyết định class được phép; phần tử được đọc lại ngay trước khi bấm.
+$Allowed = @{ row = '\bconv-item\b.*\bconv-rel\b'; label = '^zmenu-item\s.*--NORMAL'; open = '\bfa-icon-solid-down\b'; clear = '\bfa-solid-close close\b' }
+function Invoke-Safe($node, [string]$kind, [switch]$Cleanup) {
+  if (!$Cleanup -and !(Wait-Idle 700)) { Stop-With 'USER_BUSY' 'Người dùng đang thao tác.' }
+  if ($node.El.Current.ClassName -cnotmatch $Allowed[$kind]) { Stop-With 'UNKNOWN_LAYOUT' "Phần tử đã đổi trước khi bấm ($kind)." }
+  $fg = [BiWin]::GetForegroundWindow(); if ($fg -ne $script:hwnd) { $script:prevFg = $fg }
+  $node.El.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Start-Sleep -Milliseconds 60; Restore-Focus
+}
+
+# ---- Bộ lọc nhãn ----
+function Get-Filter($s) {
+  $p = Find-Node $s '\blabel-filter-preview\b'; if (!$p) { Stop-With 'UNKNOWN_LAYOUT' 'Không thấy nút Phân loại.' }
+  [pscustomobject]@{ node = $p; on = $p.Cls -cmatch '\bmc-selected\b'; open = Find-Node $s '\bfa-icon-solid-down\b' '' $p; clear = Find-Node $s '\bfa-solid-close\b' '' $p }
+}
+function Get-MenuItems($s) {
+  foreach ($n in (Find-Nodes $s $Allowed.label)) { [pscustomobject]@{ node = $n; name = (Get-Text $s $n); active = $n.Cls -cmatch '\bactive\b' } }
+}
+function Wait-Until([scriptblock]$test, [int]$ms = 4000) {
+  $w = [Diagnostics.Stopwatch]::StartNew()
+  do { $r = & $test; if ($r) { return $r }; Start-Sleep -Milliseconds 120 } while ($w.ElapsedMilliseconds -lt $ms)
+}
+function Clear-Filter([switch]$Cleanup) {
+  $f = Get-Filter (Get-Snap)
+  if ($f.on -and $f.clear) { Invoke-Safe $f.clear 'clear' -Cleanup:$Cleanup; [void](Wait-Until { !(Get-Filter (Get-Snap)).on }) }
+  !(Get-Filter (Get-Snap)).on
+}
+function Close-Menu {
+  $s = Get-Snap; if (!@(Get-MenuItems $s).Count) { return $true }
+  $f = Get-Filter $s
+  if ($f.open) { Invoke-Safe $f.open 'open' -Cleanup; [void](Wait-Until { !@(Get-MenuItems (Get-Snap)).Count } 1500) }
+  if (@(Get-MenuItems (Get-Snap)).Count -and [BiWin]::GetForegroundWindow() -eq $script:hwnd) { [BiWin]::Escape(); [void](Wait-Until { !@(Get-MenuItems (Get-Snap)).Count } 1500) }
+  !@(Get-MenuItems (Get-Snap)).Count
+}
+function Set-Label([string]$name, [switch]$Cleanup) {
+  $s = Get-Snap
+  if (!@(Get-MenuItems $s).Count) {
+    $f = Get-Filter $s; if (!$f.open) { Stop-With 'UNKNOWN_LAYOUT' 'Không thấy nút mở menu Phân loại.' }
+    Invoke-Safe $f.open 'open' -Cleanup:$Cleanup
+  }
+  if (!(Wait-Until { @(Get-MenuItems (Get-Snap)).Count })) { Stop-With 'UNKNOWN_LAYOUT' 'Menu Phân loại không mở.' }
+  $want = $name.Normalize('FormC').Trim()
+  $item = Get-MenuItems (Get-Snap) | Where-Object { $_.name.Normalize('FormC') -eq $want } | Select-Object -First 1
+  if (!$item) { Stop-With 'LABEL_NOT_FOUND' 'Không có nhãn này trong Phân loại.' }
+  if (!$item.active) { Invoke-Safe $item.node 'label' -Cleanup:$Cleanup }
+  if (!(Wait-Until { (Get-Filter (Get-Snap)).on })) { Stop-With 'UNKNOWN_LAYOUT' 'Không bật được bộ lọc.' }
+  Start-Sleep -Milliseconds 400
+}
+
+# ---- Danh sách chat ----
+function Get-Rows($s) {
+  $list = Find-Node $s '' '^conversationList$'; if (!$list) { return }
+  $count = @{}
+  foreach ($r in (Find-Nodes $s $Allowed.row '' $list)) {
+    $nameNode = $null
+    foreach ($t in (Find-Nodes $s '^truncate$' '' $r)) { $nameNode = $t; break }
+    $name = Get-Text $s $nameNode; if (!$name) { continue }
+    $count[$name] = 1 + [int]$count[$name]
+    # Số chưa đọc nằm ở tên class (fa-3_24_Line, fa-5_Plus_24_Line = "5+", trả 6). Huy hiệu không số: tính là 1.
+    $unread = 0
+    $badge = Find-Node $s 'noti-badge' '' $r
+    if ($badge) { $unread = 1; foreach ($b in (Find-Nodes $s 'noti-badge' '' $r)) { if ($b.Cls -cmatch '\bfa-(\d+)_Plus') { $unread = 1 + [int]$Matches[1] } elseif ($b.Cls -cmatch '\bfa-(\d+)_') { $unread = [int]$Matches[1] } } }
+    [pscustomobject]@{
+      node = $r; name = $name; key = "$name#$($count[$name])"; unread = $unread
+      pinned = $r.Cls -cmatch '\bpinned\b'; selected = $r.Cls -cmatch '\bselected\b'
+      is_group = [bool](Find-Node $s 'zavatar-multi|community__conv-indicator' '' $r)
+      time_text = Get-Text $s (Find-Node $s 'conv-item-title__more' '' $r) 'conv-action|conv__mute'
+      preview = Get-Text $s (Find-Node $s 'z-conv-message__preview-message' '' $r)
+    }
+  }
+}
+# Thời điểm muộn nhất mà nhãn giờ của hàng có thể chỉ tới; $null khi không hiểu (coi như trong khoảng).
+function Get-LatestTime([string]$t) {
+  $now = Get-Date; $x = ConvertTo-Plain $t
+  if ($x -match 'giay|vua xong') { return $now }
+  if ($x -match '^(\d+)\s*phut') { return $now.AddMinutes(-[int]$Matches[1]) }
+  if ($x -match '^(\d+)\s*gio') { return $now.AddHours(-[int]$Matches[1]) }
+  if ($x -match 'hom qua') { return $now.Date.AddSeconds(-1) }
+  if ($x -match '^(\d+)\s*ngay') { return $now.AddDays(-[int]$Matches[1]).Date.AddDays(1) }
+  if ($x -match '^(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?$') {
+    $y = $now.Year; if ($Matches[3]) { $y = [int]$Matches[3]; if ($y -lt 100) { $y += 2000 } }
+    try { $d = Get-Date -Year $y -Month ([int]$Matches[2]) -Day ([int]$Matches[1]) -Hour 23 -Minute 59 -Second 59 } catch { return $null }
+    if (!$Matches[3] -and $d.Date -gt $now.Date) { $d = $d.AddYears(-1) }
+    return $d
+  }
+  $null
+}
+function Move-Into($node) { try { $node.El.GetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView(); Start-Sleep -Milliseconds 250 } catch { } }
+function Reset-ListTop {
+  for ($i = 0; $i -lt 40; $i++) {
+    $r = @(Get-Rows (Get-Snap)); if (!$r.Count) { return }
+    $first = $r[0].key; Move-Into $r[0].node
+    $r2 = @(Get-Rows (Get-Snap)); if (!$r2.Count -or $r2[0].key -eq $first) { return }
+  }
+}
+
+# ---- Tin nhắn ----
+$SkipInMessage = 'message-reaction|emoji-list|reacts-list|send-time|message-sender-name|quote-fragment|floating-menu|bubble-message-status|cloud-status'
+function Get-Messages($s) {
+  $box = Find-Node $s '' '^messageViewScroll$'; if (!$box) { return }
+  foreach ($m in (Find-Nodes $s '\bchat-message\b' '^bb_msg_id_' $box)) {
+    $at = $null
+    if ($m.Id -match '^bb_msg_id_(\d{13})(?:_|$)') { $at = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$Matches[1]).LocalDateTime }
+    $sender = ''
+    if ($m.Cls -cmatch '\bme\b') { $sender = 'me' } else { $sender = Get-Text $s (Find-Node $s 'message-sender-name-content' '' $m) }
+    $body = Find-Node $s '' '^mtc-' $m; $kind = 'other'
+    $all = ''; for ($i = $m.I; $i -lt $m.End; $i++) { $all += ' ' + $s[$i].Cls + ' ' + $s[$i].Id }
+    if ($all -cmatch 'image-mCntr|photo-message|chatImageMessage|ImageMessage') { $kind = 'image' }
+    elseif ($all -cmatch '\bsticker') { $kind = 'sticker' }
+    elseif ($all -cmatch 'file-icon|file-message|file-tit-box|zic_svg-icon-(pdf|word|excel|zip|video)') { $kind = 'file' }
+    elseif ($all -cmatch 'svg-call|call-message|msg-call') { $kind = 'call' }
+    elseif ($all -cmatch 'text-is-link|link-message|link-thumb') { $kind = 'link' }
+    elseif ($body) { $kind = 'text' }
+    if ($body) { $text = Get-Text $s $body } else { $text = Get-Text $s (Find-Node $s 'message-content-wrapper' '' $m) $SkipInMessage }
+    $text = ($text -replace '(?m)^\s*\d{1,2}:\d{2}\s*$', '').Trim()
+    [pscustomobject]@{ id = $m.Id; at = $at; sender = $sender; kind = $kind; text = $text }
+  }
+}
+function Get-HeaderTitle($s) { $h = Find-Node $s 'threadChat__title' '' (Find-Node $s '' '^header$'); if ($h) { Get-Text $s $h 'subtitle' } }
+# Kéo tin đầu (hoặc cuối) đang có vào khung nhìn; tới đầu thì Zalo tự tải thêm tin cũ.
+function Show-Message($s, [switch]$Last) {
+  $m = Find-Nodes $s '\bchat-message\b' '^bb_msg_id_' (Find-Node $s '' '^messageViewScroll$')
+  if ($m.Count) { $k = 0; if ($Last) { $k = $m.Count - 1 }; Move-Into $m[$k] }
+}
+function Read-Chat($row, [datetime]$from, [datetime]$to) {
+  $same = $row.selected
+  if (!$same) { $before = @(Get-Messages (Get-Snap) | ForEach-Object id) -join ','; Invoke-Safe $row.node 'row' }
+  $want = $row.name -replace '\s+', ' '; $last = ''; $snap = $null
+  # Chờ đúng chat (tiêu đề trùng tên hàng) và nội dung đứng yên hai lần liên tiếp.
+  $ready = Wait-Until {
+    $script:cur = Get-Snap
+    if (((Get-HeaderTitle $script:cur) -replace '\s+', ' ') -ne $want) { return $false }
+    $ids = @(Get-Messages $script:cur | ForEach-Object id) -join ','
+    $ok = $ids -and $ids -eq $script:lastIds -and ($same -or $ids -ne $before); $script:lastIds = $ids; $ok
+  } 6000
+  if (!$ready) { return $null }
+  $header = Find-Node $script:cur '\bthreadChat\b'
+  $isGroup = [bool]($header -and $header.Cls -cmatch '\bgroup\b')
+  $byId = @{}; $truncated = $false; $idle = 0; $scrolled = $false
+  for ($n = 0; $n -lt 15; $n++) {
+    $s = Get-Snap
+    foreach ($m in (Get-Messages $s)) { if (!$byId[$m.id] -or $m.sender) { $byId[$m.id] = $m } }
+    $oldest = $byId.Values | Where-Object at | Sort-Object at | Select-Object -First 1
+    if ($oldest -and $oldest.at -lt $from) { $truncated = $false; break }
+    $truncated = $true
+    if ($byId.Count -ge $MaxMessages -or !(Test-Time)) { break }
+    $size = @(Get-Messages $s).Count; $scrolled = $true
+    Show-Message $s
+    if (Wait-Until { @(Get-Messages (Get-Snap)).Count -gt $size } 1500) { $idle = 0 } else { $idle++ }
+    if ($idle -ge 2) { $truncated = $false; break }     # không tải thêm được nữa: đã tới đầu cuộc trò chuyện
+  }
+  if ($scrolled) { Show-Message (Get-Snap) -Last }  $who = ''; if (!$isGroup) { $who = $row.name }
+  $out = New-Object Collections.ArrayList
+  foreach ($m in ($byId.Values | Sort-Object id)) {
+    # Zalo chỉ ghi tên ở tin đầu của một loạt tin cùng người gửi.
+    if ($m.sender -eq 'me') { if ($isGroup) { $who = '' } } elseif ($m.sender) { $who = $m.sender } elseif ($who) { $m.sender = $who } else { $m.sender = '?' }
+    if ($m.at -and ($m.at -lt $from -or $m.at -ge $to)) { continue }
+    $dayText = $null; $time = $null
+    if ($m.at) {
+      $time = $m.at.ToString('HH:mm'); $diff = ((Get-Date).Date - $m.at.Date).Days
+      if ($diff -eq 0) { $dayText = 'Hôm nay' } elseif ($diff -eq 1) { $dayText = 'Hôm qua' } else { $dayText = $m.at.ToString('dd/MM/yyyy', [Globalization.CultureInfo]::InvariantCulture) }
+    }
+    [void]$out.Add([ordered]@{ from = $m.sender; day = $dayText; time = $time; kind = $m.kind; text = $m.text })
+  }
+  [pscustomobject]@{ is_group = $isGroup; truncated = $truncated; messages = $out }
+}
+
+function Read-Chats([datetime]$from, [datetime]$to) {
+  $chats = New-Object Collections.ArrayList; $seen = @{}; $old = 0; $stuck = 0; $who = ConvertTo-Plain $Person
+  while ($true) {
+    if (!(Test-Time)) { Add-Warning 'Hết thời gian, có thể còn cuộc trò chuyện chưa đọc.'; break }
+    $rows = @(Get-Rows (Get-Snap)); $row = $rows | Where-Object { !$seen[$_.key] } | Select-Object -First 1
+    if (!$row) {
+      # Danh sách chỉ dựng các hàng quanh khung nhìn; kéo hàng cuối vào khung để dựng thêm.
+      if (!$rows.Count -or $stuck -ge 2) { break }
+      $stuck++; Move-Into $rows[-1].node; continue
+    }
+    $stuck = 0; $seen[$row.key] = $true
+    $latest = Get-LatestTime $row.time_text
+    if ($latest -and $latest -lt $from) { if (!$row.pinned) { $old++; if ($old -ge 3) { break } }; continue }  # chat ghim nằm trên cùng, không dùng để dừng
+    if (!$row.pinned) { $old = 0 }
+    if ($who -and !(ConvertTo-Plain $row.name).Contains($who)) { continue }
+    if ($chats.Count -ge $MaxChats) { Add-Warning "Còn cuộc trò chuyện khác, chỉ đọc $MaxChats cuộc đầu."; break }
+    $c = [ordered]@{ name = $row.name; is_group = $row.is_group; time_text = $row.time_text; preview = $row.preview; unread = $row.unread; opened = $false; truncated = $false; messages = @() }
+    if (!$PreviewOnly -and !($SkipUnread -and $row.unread -gt 0) -and !$script:busy) {
+      try {
+        $r = Read-Chat $row $from $to
+        if ($r) {
+          if (!$r.messages.Count -and !$r.truncated) { continue }
+          $c.opened = $true; $c.is_group = $r.is_group; $c.truncated = $r.truncated; $c.messages = $r.messages.ToArray()
+        } else { Add-Warning 'Có cuộc trò chuyện không mở được, chỉ có dòng xem trước.' }
+      } catch {
+        if ($_.Exception.Data['code'] -ne 'USER_BUSY') { throw }
+        $script:busy = $true; Add-Warning 'Bạn dùng máy giữa chừng nên một số cuộc chỉ có dòng xem trước.'
+      }
+    }
+    [void]$chats.Add($c)
+  }
+  , $chats
+}
+
+$script:hwnd = [IntPtr]::Zero; $script:prevFg = [IntPtr]::Zero; $script:busy = $false
+$wasMin = $false; $origLabel = ''; $origKey = $null; $touched = $false; $result = $null
+try {
+  $now = Get-Date; $to = $now.Date.AddDays(1)
+  switch -Regex ($Day) {
+    '^today$' { $from = $now.Date; break }
+    '^yesterday$' { $from = $now.Date.AddDays(-1); $to = $now.Date; break }
+    '^\d{1,2}$' { $from = $now.Date.AddDays(1 - [Math]::Max(1, [int]$Day)); break }
+    default { Stop-With 'INTERNAL' 'Giá trị -Day không hợp lệ.' }
+  }
+  $procs = @(Get-Process -Name Zalo -ErrorAction SilentlyContinue)
+  if (!$procs.Count) { Stop-With 'ZALO_NOT_RUNNING' 'Zalo chưa chạy.' }
+  Initialize-Native
+  $script:hwnd = [BiWin]::FindMain([int[]]$procs.Id)
+  if ($script:hwnd -eq [IntPtr]::Zero) { Stop-With 'ZALO_NOT_RUNNING' 'Không thấy cửa sổ chính của Zalo.' }
+  if (!(Wait-Idle 2000)) { Stop-With 'USER_BUSY' 'Người dùng đang thao tác.' }
+  $script:prevFg = [BiWin]::GetForegroundWindow(); $wasMin = [BiWin]::IsIconic($script:hwnd)
+  $script:root = [Windows.Automation.AutomationElement]::FromHandle($script:hwnd)
+  # Chromium chỉ dựng cây trợ năng sau lần hỏi đầu tiên.
+  if (!(Wait-Until { Find-Node (Get-Snap) '' '^conversationList$' } 8000)) {
+    $s = Get-Snap
+    if (($s | Where-Object { $_.IsPassword }) -or (Find-Node $s '(?i)lock-?screen|app-?lock|login|qr-?code')) { Stop-With 'ZALO_LOCKED' 'Zalo đang khóa hoặc chưa đăng nhập.' }
+    Stop-With 'UNKNOWN_LAYOUT' 'Không thấy danh sách trò chuyện (Zalo có thể đang ở tab khác).'
+  }
+  $s = Get-Snap; $touched = $true
+  $tab = Find-Node $s '\btab-item\b.*\bselected\b'
+  if ($tab -and (ConvertTo-Plain (Get-Text $s $tab)) -ne 'tat ca') { Add-Warning 'Zalo đang ở mục Chưa đọc, danh sách có thể thiếu.' }
+  $o = Get-Rows $s | Where-Object selected | Select-Object -First 1; if ($o) { $origKey = $o.key }
+  $f = Get-Filter $s
+  if ($f.on) { $origLabel = Get-Text $s $f.node; if (!(Clear-Filter)) { Stop-With 'UNKNOWN_LAYOUT' 'Không bỏ được bộ lọc đang có.' } }
+  if ($Label.Trim()) { Set-Label $Label }
+  Reset-ListTop
+  $chats = Read-Chats $from $to
+  $result = [ordered]@{ ok = $true; label = $Label; day = $Day; read_at = $now.ToString('yyyy-MM-ddTHH:mm:sszzz', [Globalization.CultureInfo]::InvariantCulture); warnings = $null; chats = $chats.ToArray() }
+} catch {
+  $code = $_.Exception.Data['code']; $msg = $_.Exception.Message
+  if (!$code) { $code = 'INTERNAL'; $msg = "$($_.Exception.GetType().Name) ở dòng $($_.InvocationInfo.ScriptLineNumber)" }
+  $result = [ordered]@{ ok = $false; error = $code; message = $msg }
+} finally {
+  if ($touched) {
+    try {
+      if (!(Clear-Filter -Cleanup)) { Add-Warning 'Chưa bỏ được bộ lọc Phân loại trong Zalo.' }
+      if ($origLabel) { try { Set-Label $origLabel -Cleanup } catch { Add-Warning 'Chưa đặt lại được bộ lọc bạn đang dùng trong Zalo.' } }
+      if (!(Close-Menu)) { Add-Warning 'Menu Phân loại trong Zalo còn mở.' }
+      Reset-ListTop
+      # Mở lại chat lúc đầu nếu còn thấy và không có tin chưa đọc.
+      $back = Get-Rows (Get-Snap) | Where-Object { $_.key -eq $origKey } | Select-Object -First 1
+      if ($back -and !$back.selected -and !$back.unread) { Invoke-Safe $back.node 'row' -Cleanup }
+    } catch { Add-Warning 'Chưa trả Zalo về đúng trạng thái ban đầu.' }
+    Restore-Focus
+    if ($wasMin -and ![BiWin]::IsIconic($script:hwnd)) { [void][BiWin]::ShowWindow($script:hwnd, 7) }
+  }
+}
+if ($result.ok) { $result.warnings = [string[]]@($warnings) }
+Write-Result $result
+exit 0
