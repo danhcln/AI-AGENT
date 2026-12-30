@@ -1,0 +1,45 @@
+// Gọi zalo-reader.ps1 và kiểm tra JSON trả về theo hợp đồng trong README.md.
+import { spawn } from 'node:child_process';
+import { join } from 'node:path';
+import { killTree } from '../orchestrator/runner.mjs';
+
+const READER_ERRORS = {
+  ZALO_NOT_RUNNING: 'Bi không thấy app Zalo đang chạy. Bạn mở Zalo và đăng nhập rồi hỏi lại nhé.',
+  ZALO_LOCKED: 'Zalo đang bị khóa hoặc chưa đăng nhập. Bạn mở khóa rồi hỏi lại Bi nhé.',
+  LABEL_NOT_FOUND: 'Bi không tìm thấy nhãn đó trong mục Phân loại của Zalo.',
+  USER_BUSY: 'Bạn đang dùng chuột hoặc bàn phím nên Bi chưa đọc Zalo. Hỏi lại rồi để yên máy vài giây giúp Bi nhé.',
+  UNKNOWN_LAYOUT: 'Giao diện Zalo khác với lúc Bi được lập trình nên Bi chưa đọc được. Bộ đọc cần được cập nhật.',
+  TIMEOUT: 'Bi đọc Zalo quá lâu nên đã dừng lại. Bạn thử hỏi hẹp hơn, ví dụ một nhãn trong hôm nay.',
+  INTERNAL: 'Bi gặp lỗi khi đọc Zalo.',
+};
+export const readerMessage = (code) => READER_ERRORS[code] ?? READER_ERRORS.INTERNAL;
+
+export function readerArgs({ script, label = '', day = 'today', person = '', skipUnread = false }) {
+  const a = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-Label', label, '-Day', String(day), '-Person', person, '-MaxChats', '12'];
+  if (skipUnread) a.push('-SkipUnread');
+  return a;
+}
+
+export function parseReader(stdout) {
+  let v;
+  try { v = JSON.parse(String(stdout).replace(/^\ufeff/, '').trim()); } catch { return { ok: false, error: 'INTERNAL' }; }
+  if (v?.ok === false) return { ok: false, error: READER_ERRORS[v.error] ? v.error : 'INTERNAL' };
+  if (v?.ok !== true) return { ok: false, error: 'INTERNAL' };
+  // ConvertTo-Json của PowerShell 5.1 có thể biến mảng một phần tử thành đối tượng.
+  const arr = (x) => (Array.isArray(x) ? x : x ? [x] : []);
+  return { ...v, warnings: arr(v.warnings), chats: arr(v.chats).map((c) => ({ ...c, messages: arr(c.messages) })) };
+}
+
+export function createReader({ root, command = 'powershell.exe', prefix = null, timeoutMs = 150_000 }) {
+  const script = join(root, 'bi', 'zalo-reader.ps1');
+  return (request) => new Promise((resolve) => {
+    const child = spawn(command, prefix ? [...prefix, JSON.stringify(request)] : readerArgs({ script, ...request }), { windowsHide: true, shell: false, stdio: ['ignore', 'pipe', 'ignore'], detached: process.platform !== 'win32' });
+    let out = '';
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; killTree(child); }, timeoutMs);
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (d) => { out += d; });
+    child.on('error', () => { clearTimeout(timer); resolve({ ok: false, error: 'INTERNAL' }); });
+    child.on('close', () => { clearTimeout(timer); resolve(timedOut ? { ok: false, error: 'TIMEOUT' } : parseReader(out)); });
+  });
+}
