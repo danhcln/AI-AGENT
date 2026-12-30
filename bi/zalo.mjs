@@ -6,9 +6,12 @@ import { killTree } from '../orchestrator/runner.mjs';
 const READER_ERRORS = {
   ZALO_NOT_RUNNING: 'Bi không thấy app Zalo đang chạy. Bạn mở Zalo và đăng nhập rồi hỏi lại nhé.',
   ZALO_LOCKED: 'Zalo đang bị khóa hoặc chưa đăng nhập. Bạn mở khóa rồi hỏi lại Bi nhé.',
+  ZALO_LOADING: 'Zalo đang mở nhưng chưa tải xong. Bạn chờ khoảng nửa phút rồi hỏi lại Bi nhé.',
+  ZALO_HIDDEN: 'Zalo đang chạy ẩn nên Bi chưa đọc được. Bạn mở cửa sổ Zalo lên (thu nhỏ cũng được) rồi hỏi lại nhé.',
+  NOT_IN_CHATS: 'Zalo đang ở mục khác. Bạn bấm vào mục Tin nhắn trong Zalo rồi hỏi lại Bi nhé.',
   LABEL_NOT_FOUND: 'Bi không tìm thấy nhãn đó trong mục Phân loại của Zalo.',
   USER_BUSY: 'Bạn đang thao tác trên máy nên Bi chưa đọc được. Bạn rời tay vài giây rồi hỏi lại Bi nhé.',
-  UNKNOWN_LAYOUT: 'Giao diện Zalo khác với lúc Bi được lập trình nên Bi chưa đọc được. Bộ đọc cần được cập nhật.',
+  UNKNOWN_LAYOUT: 'Bi chưa nhận ra màn hình Zalo hiện tại nên chưa đọc được. Bạn mở mục Tin nhắn trong Zalo rồi hỏi lại nhé. Nếu vẫn vậy thì bộ đọc cần được sửa.',
   TIMEOUT: 'Bi đọc Zalo quá lâu nên đã dừng lại. Bạn thử hỏi hẹp hơn, ví dụ một nhãn trong hôm nay.',
   INTERNAL: 'Bi gặp lỗi khi đọc Zalo.',
 };
@@ -32,7 +35,7 @@ export function readerArgs({ script, label = '', day = 'today', person = '', ski
 export function parseReader(stdout) {
   let v;
   try { v = JSON.parse(String(stdout).replace(/^\ufeff/, '').trim()); } catch { return { ok: false, error: 'INTERNAL' }; }
-  if (v?.ok === false) return { ok: false, error: READER_ERRORS[v.error] ? v.error : 'INTERNAL' };
+  if (v?.ok === false) return { ok: false, error: READER_ERRORS[v.error] ? v.error : 'INTERNAL', ...(v.message ? { detail: String(v.message).slice(0, 300) } : {}) };
   if (v?.ok !== true) return { ok: false, error: 'INTERNAL' };
   // ConvertTo-Json của PowerShell 5.1 có thể biến mảng một phần tử thành đối tượng.
   const arr = (x) => (Array.isArray(x) ? x : x ? [x] : []);

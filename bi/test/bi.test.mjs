@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { cpSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -191,4 +192,29 @@ test('danh sách trống: phân biệt không có tin với đọc hụt', async
   assert.match((await say()).text, /nhãn Bạn bè chưa gắn cho cuộc trò chuyện nào/);
   assert.equal(calls.brain.length, 0);
   await s.stop();
+});
+
+test('mở lại sau khi cập nhật thì bản cũ nhường chỗ, giữ cổng và token', async () => {
+  const root = tmp();
+  const dir = tmp();
+  cpSync(join(webDir, '..'), join(root, 'bi'), { recursive: true });
+  cpSync(join(webDir, '..', '..', 'orchestrator'), join(root, 'orchestrator'), { recursive: true });
+  const launch = () => new Promise((ok) => {
+    const c = spawn(process.execPath, [join(root, 'bi', 'app.mjs'), '--no-window', '--data', dir]);
+    c.stdout.once('data', (d) => ok({ c, url: String(d).trim() }));
+  });
+  const gone = (c) => new Promise((ok) => { if (c.exitCode !== null) ok(); else c.once('exit', ok); });
+  const a = await launch();
+  const same = await launch();
+  assert.equal(same.url, a.url);
+  await gone(same.c);
+  assert.equal(a.c.exitCode, null);
+  writeFileSync(join(root, 'bi', 'zz.mjs'), '// bản mới');
+  const b = await launch();
+  await gone(a.c);
+  assert.equal(b.url, a.url);
+  const [base, token] = b.url.split('/#');
+  assert.equal((await fetch(`${base}/api/quit`, { method: 'POST' })).status, 401);
+  assert.equal((await fetch(`${base}/api/quit`, { method: 'POST', headers: { authorization: `Bearer ${token}` } })).status, 200);
+  await gone(b.c);
 });

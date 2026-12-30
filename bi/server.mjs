@@ -14,7 +14,7 @@ const FILES = {
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const KEEP_READ_MS = 30 * 60 * 1000; // dữ liệu Zalo vừa đọc chỉ giữ trong RAM để trả lời câu hỏi nối tiếp
 
-export function createBiServer({ webDir, store, read, brain, token = randomBytes(24).toString('hex'), now = () => Date.now(), onIdle = null, idleMs = 180_000 }) {
+export function createBiServer({ webDir, store, read, brain, token = randomBytes(24).toString('hex'), now = () => Date.now(), onIdle = null, idleMs = 180_000, version = '' }) {
   let port = 0;
   let busy = false;
   let last = null; // { reads, at }
@@ -95,7 +95,13 @@ export function createBiServer({ webDir, store, read, brain, token = randomBytes
         return res.end(pathname === '/' && store.theme ? file.toString('utf8').replace('<html ', `<html data-theme="${store.theme}" `) : file);
       }
       if (!authorized(req)) return json(res, 401, { error: 'Thiếu hoặc sai token' });
-      if (req.method === 'GET' && pathname === '/api/health') return json(res, 200, { ok: true, app: 'bi' });
+      if (req.method === 'GET' && pathname === '/api/health') return json(res, 200, { ok: true, app: 'bi', version });
+      // Bản mới vừa được mở: nhường chỗ, trừ khi đang trả lời dở.
+      if (req.method === 'POST' && pathname === '/api/quit') {
+        if (busy || !onIdle) return json(res, 409, { error: 'Bi đang trả lời dở' });
+        res.on('finish', () => setImmediate(onIdle));
+        return json(res, 200, { ok: true });
+      }
       if (req.method === 'GET' && pathname === '/api/history') return json(res, 200, { messages: store.all(), busy });
       if (req.method === 'GET' && pathname === '/api/alive') {
         // Cửa sổ giữ kết nối này; đóng hết cửa sổ một lúc thì chương trình tự thoát.
