@@ -30,6 +30,6 @@ Stdout là đúng một đối tượng JSON UTF-8 (không BOM), mã thoát 0 c�
 
 Quy tắc: chỉ đọc. Không gõ vào ô chat, không gửi, không thả cảm xúc, không gọi, không đổi nhãn, không bấm link. Xong thì bỏ lọc, trả cửa sổ trước đó và trạng thái thu nhỏ về như cũ.
 
-Chạy nền: người dùng làm việc ở cửa sổ khác thì bộ đọc không chờ. `USER_BUSY` chỉ khi họ đang thao tác trong chính Zalo, hoặc khi một lần bấm đã làm Zalo nhảy lên trước.
+Chạy nền: bộ đọc chỉ mở chat khi máy đã rảnh 5 giây (không phím, không chuột); không rảnh thì chỉ lấy dòng xem trước và có cảnh báo. Nút lọc cần nghỉ tay 1 giây, quá 10 giây không có thì trả `USER_BUSY`. Zalo tự nhảy lên trước thì cửa sổ của người dùng được trả lại.
 
 Model mặc định là `haiku` (đỡ tốn hạn mức nhất); đổi bằng biến môi trường `BI_MODEL`.

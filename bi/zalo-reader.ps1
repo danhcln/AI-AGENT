@@ -42,26 +42,42 @@ public static class BiWin {
   [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
-  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int g, uint f);
   [DllImport("user32.dll")] static extern short GetAsyncKeyState(int k);
   [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint ms);
-  // Luồng canh: mở chat có thể làm Zalo tự nhảy lên trước, có khi trễ hơn 100 ms. Trong 1,5 giây sau mỗi lần bấm
-  // mà Zalo lên trước thì trả ngay cửa sổ người dùng đang làm việc, trừ khi chính họ bấm chuột hoặc Alt+Tab sang Zalo.
-  static long clicked = -100000; public static int Steals; static IntPtr back;
+  [StructLayout(LayoutKind.Sequential)] struct PT { public int x, y; }
+  [DllImport("user32.dll")] static extern bool GetCursorPos(out PT p);
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(PT p);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
+  static int[] pids = new int[0];
+  // Zalo có thể đưa một cửa sổ con ẩn lên trước: quy về cửa sổ gốc, và mọi cửa sổ thuộc tiến trình Zalo đều là Zalo.
+  static IntPtr Root(IntPtr h) { var r = h == IntPtr.Zero ? h : GetAncestor(h, 2); return r == IntPtr.Zero ? h : r; }
+  public static IntPtr Front() { return Root(GetForegroundWindow()); }
+  static bool IsZalo(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); return Array.IndexOf(pids, (int)p) >= 0; }
+  public static bool ZaloFront() { return IsZalo(Front()); }
+  static bool Down(int k) { return (GetAsyncKeyState(k) & 0x8000) != 0; }
+  // Luồng canh: mở chat có thể làm Zalo tự nhảy lên trước, có khi trễ. Zalo lên trước mà người dùng không tự chuyển sang
+  // (bấm chuột ra ngoài cửa sổ đang làm, Alt+Tab, phím Windows) thì trả ngay cửa sổ của họ. Không bao giờ nhớ cửa sổ Zalo làm nơi trả về.
+  static long clicked = -100000, chose = -100000; static volatile bool own; public static int Steals; static IntPtr back;
   static readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
   public static void MarkClick() { System.Threading.Interlocked.Exchange(ref clicked, clock.ElapsedMilliseconds); }
-  public static void StartGuard(IntPtr zalo) {
-    timeBeginPeriod(1);
+  public static void StartGuard(int[] zaloPids) {
+    pids = zaloPids; timeBeginPeriod(1);
+    var first = Front(); own = IsZalo(first); if (!own) back = first;
     var th = new System.Threading.Thread(() => {
-      bool front = GetForegroundWindow() == zalo;
+      bool held = false;
       while (true) {
-        var fg = GetForegroundWindow();
-        if (fg != zalo) { if (fg != IntPtr.Zero) { back = fg; front = false; } }
-        else if (!front) {
-          bool user = (GetAsyncKeyState(1) & 0x8000) != 0 || (GetAsyncKeyState(18) & 0x8000) != 0;
-          if (user || clock.ElapsedMilliseconds - System.Threading.Interlocked.Read(ref clicked) > 1500) front = true;
+        long now = clock.ElapsedMilliseconds; bool mouse = Down(1) || Down(2);
+        if (mouse && !held) { PT p; GetCursorPos(out p); if (Root(WindowFromPoint(p)) != back) chose = now; }
+        held = mouse;
+        if (Down(91) || Down(92) || (Down(18) && Down(9))) chose = now;
+        var fg = Front();
+        if (fg != IntPtr.Zero && !IsZalo(fg)) { back = fg; own = false; }
+        else if (fg != IntPtr.Zero && !own) {
+          bool nearClick = now - System.Threading.Interlocked.Read(ref clicked) <= 1500;
+          if (now - chose < 1000 || (!nearClick && Idle() < 500)) own = true;
           else { Steals++; SetForegroundWindow(back); }
         }
         System.Threading.Thread.Sleep(2);
@@ -69,7 +85,13 @@ public static class BiWin {
     });
     th.IsBackground = true; th.Priority = System.Threading.ThreadPriority.AboveNormal; th.Start();
   }
-  public static uint Idle() { var l = new LII(); l.s = 8; GetLastInputInfo(ref l); return unchecked((uint)Environment.TickCount - l.t); }
+  // Cuối lượt: Zalo không được còn ở trước, trừ khi người dùng tự mở nó.
+  public static bool Returned() {
+    for (int i = 0; i < 50; i++) { if (own || !ZaloFront()) return true; SetForegroundWindow(back); System.Threading.Thread.Sleep(20); }
+    return false;
+  }
+  // Đang giữ nút chuột (rê, chọn chữ) cũng là đang thao tác.
+  public static uint Idle() { if (Down(1) || Down(2)) return 0; var l = new LII(); l.s = 8; GetLastInputInfo(ref l); return unchecked((uint)Environment.TickCount - l.t); }
   public static void Escape() { keybd_event(27, 0, 0, UIntPtr.Zero); keybd_event(27, 0, 2, UIntPtr.Zero); }
   // Thông báo nổi của Zalo cũng mang tên "Zalo": chọn cửa sổ lớn nhất theo kích thước khi không thu nhỏ.
   public static IntPtr FindMain(int[] pids) {
@@ -136,13 +158,11 @@ function ConvertTo-Plain([string]$t) { (($t.Normalize('FormD') -replace '\p{M}',
 function Test-Time { $clock.Elapsed.TotalSeconds -lt $BudgetSec }
 
 # ---- Tôn trọng người đang dùng máy ----
-# Người dùng làm việc ở cửa sổ khác thì đọc tiếp ở nền: chỉ bấm vào khoảng nghỉ tay ngắn (0,4 giây),
-# để nếu Zalo nhảy lên trước thì luồng canh kịp trả cửa sổ lại và phím đang gõ không rơi vào ô chat.
-# Khi họ đang ở chính Zalo thì chờ nghỉ tay lâu hơn.
-function Wait-Idle([int]$zaloMs, [int]$limit = 10000) {
+# Mở chat có thể làm Zalo nhảy lên trước, và phím đang gõ (kể cả Enter) có thể rơi vào ô chat. Vì vậy chỉ mở chat
+# khi máy đã rảnh 5 giây; không rảnh thì chỉ lấy dòng xem trước. Nút lọc chỉ cần nghỉ tay 1 giây.
+function Wait-Idle([int]$need, [int]$limit = 10000) {
   $w = [Diagnostics.Stopwatch]::StartNew()
   while ($true) {
-    $need = 400; if ([BiWin]::GetForegroundWindow() -eq $script:hwnd) { $need = $zaloMs }
     if ([BiWin]::Idle() -ge $need) { return $true }
     if ($w.ElapsedMilliseconds -gt $limit) { return $false }
     Start-Sleep -Milliseconds 20
@@ -153,8 +173,9 @@ $Allowed = @{ row = '\bconv-item\b.*\bconv-rel\b'; label = '^zmenu-item\s.*--NOR
 function Invoke-Safe($node, [string]$kind, [switch]$Cleanup) {
   if ($node.El.Current.ClassName -cnotmatch $Allowed[$kind]) { Stop-With 'UNKNOWN_LAYOUT' "Phần tử đã đổi trước khi bấm ($kind)." }
   $pattern = $node.El.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
-  # Lúc dọn dẹp vẫn phải bỏ được bộ lọc, nên hết 4 giây thì bấm luôn (nút lọc không làm Zalo nhảy lên trước).
-  if ($Cleanup) { [void](Wait-Idle 700 4000) } elseif (!(Wait-Idle 700)) { Stop-With 'USER_BUSY' 'Người dùng đang thao tác.' }
+  # Lúc dọn dẹp vẫn phải bỏ được bộ lọc, nên hết 10 giây thì bấm luôn.
+  $need = 1000; if ($kind -eq 'row') { $need = 5000 }
+  if ($Cleanup) { [void](Wait-Idle $need) } elseif (!(Wait-Idle $need)) { Stop-With 'USER_BUSY' 'Người dùng đang thao tác.' }
   [BiWin]::MarkClick(); $pattern.Invoke(); [BiWin]::MarkClick()
 }
 # ---- Bộ lọc nhãn ----
@@ -178,7 +199,7 @@ function Close-Menu {
   $s = Get-Snap; if (!@(Get-MenuItems $s).Count) { return $true }
   $f = Get-Filter $s
   if ($f.open) { Invoke-Safe $f.open 'open' -Cleanup; [void](Wait-Until { !@(Get-MenuItems (Get-Snap)).Count } 1500) }
-  if (@(Get-MenuItems (Get-Snap)).Count -and [BiWin]::GetForegroundWindow() -eq $script:hwnd) { [BiWin]::Escape(); [void](Wait-Until { !@(Get-MenuItems (Get-Snap)).Count } 1500) }
+  if (@(Get-MenuItems (Get-Snap)).Count -and [BiWin]::Front() -eq $script:hwnd) { [BiWin]::Escape(); [void](Wait-Until { !@(Get-MenuItems (Get-Snap)).Count } 1500) }
   !@(Get-MenuItems (Get-Snap)).Count
 }
 function Set-Label([string]$name, [switch]$Cleanup) {
@@ -340,7 +361,7 @@ function Read-Chats([datetime]$from, [datetime]$to) {
         } else { Add-Warning 'Có cuộc trò chuyện không mở được, chỉ có dòng xem trước.' }
       } catch {
         if ($_.Exception.Data['code'] -ne 'USER_BUSY') { throw }
-        $script:busy = $true; Add-Warning 'Bạn dùng Zalo giữa chừng nên một số cuộc chỉ có dòng xem trước.'
+        $script:busy = $true; Add-Warning 'Bạn đang dùng máy nên Bi không mở chat, một số cuộc chỉ có dòng xem trước. Rời tay khoảng 5 giây khi hỏi thì Bi đọc đủ.'
       }
     }
     [void]$chats.Add($c)
@@ -364,7 +385,7 @@ try {
   $script:hwnd = [BiWin]::FindMain([int[]]$procs.Id)
   if ($script:hwnd -eq [IntPtr]::Zero) { Stop-With 'ZALO_NOT_RUNNING' 'Không thấy cửa sổ chính của Zalo.' }
   if (!(Wait-Idle 2000)) { Stop-With 'USER_BUSY' 'Người dùng đang thao tác.' }
-  [BiWin]::StartGuard($script:hwnd); $wasMin = [BiWin]::IsIconic($script:hwnd)
+  [BiWin]::StartGuard([int[]]$procs.Id); $wasMin = [BiWin]::IsIconic($script:hwnd)
   $script:root = [Windows.Automation.AutomationElement]::FromHandle($script:hwnd)
   # Chromium chỉ dựng cây trợ năng sau lần hỏi đầu tiên.
   if (!(Wait-Until { Find-Node (Get-Snap) '' '^conversationList$' } 8000)) {
@@ -395,10 +416,11 @@ try {
       Reset-ListTop
       # Mở lại chat lúc đầu nếu còn thấy và không có tin chưa đọc.
       $back = Get-Rows (Get-Snap) | Where-Object { $_.key -eq $origKey } | Select-Object -First 1
-      if ($back -and !$back.selected -and !$back.unread -and [BiWin]::Idle() -ge 3000) { Invoke-Safe $back.node 'row' -Cleanup }
+      if ($back -and !$back.selected -and !$back.unread -and [BiWin]::Idle() -ge 5000) { Invoke-Safe $back.node 'row' -Cleanup }
     } catch { Add-Warning 'Chưa trả Zalo về đúng trạng thái ban đầu.' }
     Start-Sleep -Milliseconds 300   # luồng canh bắt nốt lần nhảy lên trễ của lượt bấm cuối
-    if ($wasMin -and [BiWin]::GetForegroundWindow() -ne $script:hwnd -and ![BiWin]::IsIconic($script:hwnd)) { [void][BiWin]::ShowWindow($script:hwnd, 7) }
+    if (![BiWin]::Returned()) { Add-Warning 'Zalo đang ở phía trước. Bấm lại vào cửa sổ của bạn trước khi gõ tiếp.' }
+    if ($wasMin -and ![BiWin]::ZaloFront() -and ![BiWin]::IsIconic($script:hwnd)) { [void][BiWin]::ShowWindow($script:hwnd, 7) }
   }
 }
 if ($result.ok) { $result.warnings = [string[]]@($warnings) }
