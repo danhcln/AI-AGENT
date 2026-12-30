@@ -12,6 +12,7 @@ const log = $('log');
 let messages = [];
 let busy = false;
 let online = true;
+let mode = 'summary';
 
 const el = (tag, cls, text) => {
   const n = document.createElement(tag);
@@ -147,8 +148,16 @@ for (const [name, color] of LABELS) {
   const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
   p.setAttribute('d', 'M2 0h8l5 5.5L10 11H2a2 2 0 0 1-2-2V2a2 2 0 0 1 2-2z'); p.setAttribute('fill', color);
   s.append(p); b.append(s, name);
-  b.onclick = () => ask(`Hôm nay ${name.toLowerCase()} có nhắn gì không?`);
+  b.onclick = () => ask(mode === 'todo' ? `Nhắc việc từ ${name.toLowerCase()}: ai chờ mình trả lời, ai nhờ gì, hẹn lúc nào?` : `Hôm nay ${name.toLowerCase()} có nhắn gì không?`);
   $('quick').append(b);
+}
+
+for (const b of $('mode').children) {
+  b.onclick = () => {
+    mode = b.dataset.mode;
+    for (const x of $('mode').children) x.setAttribute('aria-pressed', String(x === b));
+    q.placeholder = mode === 'todo' ? 'Khách hàng nào đang chờ mình trả lời?' : 'Hôm nay ai nhắn gì?';
+  };
 }
 
 const system = matchMedia('(prefers-color-scheme: dark)');

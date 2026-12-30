@@ -3,6 +3,8 @@
 Cửa sổ riêng trên máy Windows: hỏi "Bi ơi, hôm nay khách hàng có nhắn gì không", Bi đọc app Zalo đã cài (chỉ đọc) rồi tóm tắt.
 Chạy: `node bi/app.mjs` (mở cửa sổ riêng). Kiểm thử: `npm run test:bi`. Dữ liệu trò chuyện: `data/bi/` (không vào git).
 
+Hai kiểu hỏi: tóm tắt ("khách hàng có nhắn gì không", mặc định hôm nay) và nhắc việc ("khách hàng nào đang chờ mình trả lời", "đồng nghiệp nhờ gì", "công việc có hẹn gì", mặc định 3 ngày gần đây).
+
 ## Luồng
 1. `intent.mjs` hiểu câu hỏi (nhãn, ngày, tên người) bằng quy tắc, không tốn hạn mức. Chỉ đọc nhãn hoặc người được gọi tên; câu hỏi không nêu nhãn thì Bi hỏi lại, không đọc hết.
 2. `zalo-reader.ps1` đọc cửa sổ Zalo bằng Windows UI Automation và in JSON.

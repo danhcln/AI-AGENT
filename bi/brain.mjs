@@ -14,10 +14,16 @@ Quy tắc:
 - Không có khối <zalo> thì dựa vào cuộc trò chuyện; nếu thiếu dữ liệu thì bảo người dùng hỏi kèm nhãn hoặc tên người để Bi đọc lại Zalo.
 - Định dạng: chỉ dùng đoạn văn ngắn, gạch đầu dòng "- " và **in đậm**. Không bảng, không tiêu đề.`;
 
+export const TODO = `Đây là yêu cầu nhắc việc. Từ khối <zalo>, chỉ lọc ra việc của người dùng, bỏ tin xã giao và quảng cáo. Mở đầu bằng một câu: có mấy việc, việc nào gấp nhất. Rồi tối đa ba nhóm, nhóm nào không có thì bỏ hẳn, mỗi nhóm là một dòng in đậm và các gạch đầu dòng, việc gấp lên trước:
+**Đang chờ bạn trả lời**: tin cuối là của người khác ("last_from":"other") và cần hồi đáp (câu hỏi, đề nghị, chờ xác nhận). Tin cuối là "ok", "cảm ơn", hay thông báo thì không tính. Trong nhóm chat, chỉ tính khi hỏi hoặc nhắc tới người dùng. Ghi **Tên (ngày, giờ)**: họ đang chờ điều gì.
+**Nhờ bạn làm**: ai nhờ việc gì, hạn khi nào nếu có, kể cả việc người dùng đã nhận lời mà chưa thấy báo xong. Việc đã xong trong chat thì bỏ.
+**Hẹn và hạn**: ngày giờ cụ thể, với ai, việc gì, ở đâu. Đổi "mai", "chiều nay", "thứ sáu" ra ngày dựa vào ngày của tin nhắn. Hẹn đã qua thì bỏ.
+Mỗi việc chỉ nêu một lần, ở nhóm hợp nhất. Không rõ có phải việc của người dùng, hoặc chỉ thấy dòng xem trước, thì ghi "chưa chắc". Không bịa hạn hay lời hứa. Không có việc nào thì nói thẳng là không có.`;
+
 const HISTORY_TURNS = 6; // ít lượt cũ để đỡ tốn hạn mức
 const MAX_DATA = 60_000;
 
-export function buildPrompt({ question, history = [], reads = [], now = new Date() }) {
+export function buildPrompt({ question, mode = 'summary', history = [], reads = [], now = new Date() }) {
   const parts = [`Bây giờ là ${now.toLocaleString('vi-VN', { dateStyle: 'full', timeStyle: 'short' })}.`];
   if (history.length) {
     parts.push('Cuộc trò chuyện trước đó:', ...history.slice(-HISTORY_TURNS).map((m) => `${m.role === 'user' ? 'Người dùng' : 'Bi'}: ${m.text}`));
@@ -28,6 +34,7 @@ export function buildPrompt({ question, history = [], reads = [], now = new Date
     if (data.length > MAX_DATA) data = `${data.slice(0, MAX_DATA)} …(bị cắt bớt vì quá dài)`;
     parts.push(`<zalo>${data}</zalo>`);
   }
+  if (mode === 'todo' && reads.length) parts.push(TODO);
   parts.push(`Câu hỏi hiện tại của người dùng: ${question}`);
   return parts.join('\n\n');
 }

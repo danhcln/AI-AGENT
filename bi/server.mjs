@@ -3,8 +3,8 @@ import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { LABELS, describeRead, parseIntent } from './intent.mjs';
-import { emptyMessage, readerMessage } from './zalo.mjs';
+import { LABELS, defaultDay, describeRead, parseIntent } from './intent.mjs';
+import { emptyMessage, readerMessage, withLastFrom } from './zalo.mjs';
 import { asTheme } from './store.mjs';
 
 const FILES = {
@@ -62,8 +62,11 @@ export function createBiServer({ webDir, store, read, brain, token = randomBytes
       asked = intent;
       return finish(`Bạn muốn Bi đọc nhãn nào? Bi chỉ đọc nhãn bạn gọi tên: ${LABELS.join(', ')}.`);
     }
-    // Trả lời câu "nhãn nào" thì giữ ngày của câu hỏi trước.
-    if (asked && intent.needsZalo && !intent.dayGiven) intent.day = asked.day;
+    // Trả lời câu "nhãn nào" thì giữ ngày và kiểu hỏi (tóm tắt hay nhắc việc) của câu trước.
+    if (asked && intent.needsZalo) {
+      if (asked.mode === 'todo') intent.mode = 'todo';
+      if (!intent.dayGiven) intent.day = asked.dayGiven ? asked.day : defaultDay(intent.mode);
+    }
     asked = null;
     let reads = [];
     if (intent.needsZalo) {
@@ -71,14 +74,14 @@ export function createBiServer({ webDir, store, read, brain, token = randomBytes
       for (const label of intent.labels.length ? intent.labels : ['']) {
         const r = await read({ label, day: intent.day, person: intent.person });
         if (!r.ok) return finish(readerMessage(r.error), { error: r.error });
-        reads.push(r);
+        reads.push(withLastFrom(r));
       }
       const empty = emptyMessage(reads, describeRead(intent));
       if (empty) return finish(empty.text, empty.error ? { error: empty.error } : { source: describeRead(intent) });
       last = { reads, at: now() };
     } else if (last && now() - last.at < KEEP_READ_MS) reads = last.reads;
-    send({ type: 'status', text: intent.needsZalo ? 'Bi đang tóm tắt' : 'Bi đang suy nghĩ' });
-    const r = await brain({ question: intent.text, history, reads, onDelta: (text) => send({ type: 'delta', text }) });
+    send({ type: 'status', text: intent.mode === 'todo' ? 'Bi đang lọc việc cần làm' : intent.needsZalo ? 'Bi đang tóm tắt' : 'Bi đang suy nghĩ' });
+    const r = await brain({ question: intent.text, mode: intent.mode, history, reads, onDelta: (text) => send({ type: 'delta', text }) });
     return finish(r.text, r.ok ? { source: intent.needsZalo ? describeRead(intent) : undefined } : { error: 'CLAUDE' });
   }
 

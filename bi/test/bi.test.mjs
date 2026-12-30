@@ -218,3 +218,24 @@ test('mở lại sau khi cập nhật thì bản cũ nhường chỗ, giữ cổ
   assert.equal((await fetch(`${base}/api/quit`, { method: 'POST', headers: { authorization: `Bearer ${token}` } })).status, 200);
   await gone(b.c);
 });
+
+test('nhắc việc: hiểu câu hỏi và xem 3 ngày nếu không nói ngày', async () => {
+  const p = (q) => { const i = parseIntent(q); return [i.mode, i.labels.join('+'), i.day, i.person, i.needsLabel]; };
+  assert.deepEqual(p('Bi ơi, khách hàng nào đang chờ mình trả lời'), ['todo', 'Khách hàng', '3', '', false]);
+  assert.deepEqual(p('hôm nay đồng nghiệp có ai nhờ gì không'), ['todo', 'Đồng nghiệp', 'today', '', false]);
+  assert.deepEqual(p('công việc có hẹn gì không'), ['todo', 'Công việc', '3', '', false]);
+  assert.deepEqual(p('Lan nhờ gì mình vậy'), ['todo', '', '3', 'Lan', false]);
+  assert.deepEqual(p('ai đang chờ mình trả lời'), ['todo', '', '3', '', true]);
+  assert.deepEqual(p('Nhắc việc từ công việc: ai chờ mình trả lời, ai nhờ gì, hẹn lúc nào?'), ['todo', 'Công việc', '3', '', false]);
+  assert.deepEqual(p('Hôm nay khách hàng có nhắn gì không?'), ['summary', 'Khách hàng', 'today', '', false]);
+  const chats = [{ name: 'A', preview: 'x', messages: [{ from: 'A' }, { from: 'me' }] }, { name: 'B', preview: 'Bạn: ok', messages: [] }, { name: 'C', preview: 'giá sao?', messages: [] }];
+  const { s, calls, ask } = await up({ read: async (q) => { calls.read.push(q); return { ok: true, label: q.label, chats }; } });
+  assert.match((await ask('ai đang chờ mình trả lời')).events.at(-1).message.text, /nhãn nào/);
+  await ask('khách hàng');
+  assert.deepEqual(calls.read.map((r) => [r.label, r.day]), [['Khách hàng', '3']]);
+  assert.equal(calls.brain[0].mode, 'todo');
+  assert.deepEqual(calls.brain[0].reads[0].chats.map((c) => c.last_from), ['me', 'me', 'other']);
+  assert.match(buildPrompt(calls.brain[0]), /Đang chờ bạn trả lời/);
+  assert.ok(!buildPrompt({ question: 'a', reads: [{}] }).includes('nhắc việc'));
+  await s.stop();
+});

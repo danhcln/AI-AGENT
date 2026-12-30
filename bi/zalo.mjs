@@ -26,6 +26,15 @@ export function emptyMessage(reads, what) {
   return { text: `Bi chưa đọc được danh sách ${what} trong Zalo nên chưa biết có tin nhắn hay không. Bạn hỏi lại giúp Bi nhé.`, error: 'EMPTY_READ' };
 }
 
+// Ai nói câu cuối: tính sẵn để model khỏi đoán. Chat chưa mở thì dòng xem trước của Zalo bắt đầu bằng "Bạn:" khi là tin của mình.
+export function withLastFrom(read) {
+  return { ...read, chats: read.chats.map((c) => {
+    const m = c.messages.at(-1);
+    const mine = m ? m.from === 'me' : /^Bạn\s*:/.test(String(c.preview ?? '').normalize('NFC'));
+    return { ...c, last_from: mine ? 'me' : m || c.preview ? 'other' : 'unknown' };
+  }) };
+}
+
 export function readerArgs({ script, label = '', day = 'today', person = '', skipUnread = false }) {
   const a = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-Label', label, '-Day', String(day), '-Person', person, '-MaxChats', '12'];
   if (skipUnread) a.push('-SkipUnread');

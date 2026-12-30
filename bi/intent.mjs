@@ -13,9 +13,14 @@ const LABEL_WORDS = [
   ['Học tập', /\b(hoc tap)\b/],
 ];
 const ASKS_MESSAGES = /\b(nhan (gi|tin|cho|toi|minh|khong|ko|chua|j)|(co|ai|da|vua|moi|chua) nhan|tin nhan|tin moi|zalo|chua doc|tra loi (toi|minh|chua))\b/;
+// Nhắc việc: ai chờ trả lời, ai nhờ gì, hẹn lúc nào.
+const ASKS_TODO = /\b(nhac viec|viec can lam|can lam gi|phai lam gi|(cho|doi|dang cho) (toi|minh|em|anh|tui)? ?(tra loi|phan hoi|rep)|(can|phai|chua) (tra loi|phan hoi|rep)|(ai|co|co ai|gi) nho|nho (toi|minh|em|anh|tui|gi|viec)|(co|lich|cuoc) hen|hen (gi|luc|may gio|voi|toi|minh)|sot (viec|tin|khach))\b/;
 // "Oanh nhắn gì", "anh Tân có nhắn không": tên là cụm viết hoa ngay trước "nhắn".
-const PERSON = /((?:\p{Lu}[\p{L}\p{M}]*)(?:\s+\p{Lu}[\p{L}\p{M}]*){0,4})\s+(?:hôm nay\s+|hôm qua\s+)?(?:(?:có|đã|vừa|mới)\s+)*nhắn/u;
+const PERSON = /((?:\p{Lu}[\p{L}\p{M}]*)(?:\s+\p{Lu}[\p{L}\p{M}]*){0,4})\s+(?:hôm nay\s+|hôm qua\s+)?(?:(?:có|đã|vừa|mới)\s+)*(?:nhắn|nhờ|hẹn|chờ|đang chờ|đợi)/u;
 const NOT_NAMES = new Set(['bi', 'kh', 'ai', 'hom', 'hom nay', 'hom qua', 'co', 'khach', 'khach hang', 'dong nghiep', 'gia dinh', 'ban be', 'cong viec', 'hoc tap', 'zalo', 'nay', 'da', 'vua', 'moi']);
+
+// Tin chờ trả lời thường đến từ hôm trước, nên nhắc việc xem 3 ngày nếu người dùng không nói ngày.
+export const defaultDay = (mode) => (mode === 'todo' ? '3' : 'today');
 
 export function parseIntent(question) {
   const raw = String(question ?? '').normalize('NFC').trim();
@@ -25,6 +30,7 @@ export function parseIntent(question) {
   // "khách hàng nhắn gì về công việc": công việc là chủ đề, không phải nhãn được gọi.
   if (labels.length > 1 && /\bve cong viec\b/.test(f)) labels = labels.filter((l) => l !== 'Công việc');
 
+  const mode = ASKS_TODO.test(f) ? 'todo' : 'summary';
   let day = '';
   const n = f.match(/\b(\d{1,2})\s*ngay\b/);
   if (/\bhom qua\b/.test(f)) day = 'yesterday';
@@ -37,9 +43,9 @@ export function parseIntent(question) {
   if (m && !NOT_NAMES.has(fold(m[1]))) person = m[1].trim();
 
   const asks = ASKS_MESSAGES.test(f);
-  const needsZalo = labels.length > 0 || asks || Boolean(person);
+  const needsZalo = labels.length > 0 || asks || mode === 'todo' || Boolean(person);
   // Bi chỉ đọc nhãn (hoặc người) được gọi tên; không gọi tên thì hỏi lại, không đọc hết.
-  return { needsZalo, needsLabel: needsZalo && !labels.length && !person, labels, day: day || 'today', dayGiven: Boolean(day), person, text: text || raw };
+  return { needsZalo, needsLabel: needsZalo && !labels.length && !person, labels, mode, day: day || defaultDay(mode), dayGiven: Boolean(day), person, text: text || raw };
 }
 
 export function describeRead({ labels, day, person }) {
