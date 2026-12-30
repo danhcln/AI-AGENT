@@ -4,7 +4,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LABELS, describeRead, parseIntent } from './intent.mjs';
-import { readerMessage } from './zalo.mjs';
+import { emptyMessage, readerMessage } from './zalo.mjs';
 import { asTheme } from './store.mjs';
 
 const FILES = {
@@ -73,6 +73,8 @@ export function createBiServer({ webDir, store, read, brain, token = randomBytes
         if (!r.ok) return finish(readerMessage(r.error), { error: r.error });
         reads.push(r);
       }
+      const empty = emptyMessage(reads, describeRead(intent));
+      if (empty) return finish(empty.text, empty.error ? { error: empty.error } : { source: describeRead(intent) });
       last = { reads, at: now() };
     } else if (last && now() - last.at < KEEP_READ_MS) reads = last.reads;
     send({ type: 'status', text: intent.needsZalo ? 'Bi đang tóm tắt' : 'Bi đang suy nghĩ' });

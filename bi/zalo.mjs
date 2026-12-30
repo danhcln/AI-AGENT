@@ -14,6 +14,13 @@ const READER_ERRORS = {
 };
 export const readerMessage = (code) => READER_ERRORS[code] ?? READER_ERRORS.INTERNAL;
 
+// Danh sách trống chỉ được hiểu là "không có tin" khi bộ đọc xác nhận đã xem hết các hàng. Ngược lại là đọc hụt.
+export function emptyMessage(reads, what) {
+  if (reads.some((r) => r.chats.length)) return null;
+  if (reads.every((r) => r.scan?.rows > 0 && r.scan.list_end && !r.warnings.length)) return { text: `Bi đã xem hết danh sách ${what} và không thấy tin nhắn nào, tính cả tin bạn đã xem.` };
+  return { text: `Bi chưa đọc được danh sách ${what} trong Zalo nên chưa biết có tin nhắn hay không. Bạn hỏi lại giúp Bi nhé.`, error: 'EMPTY_READ' };
+}
+
 export function readerArgs({ script, label = '', day = 'today', person = '', skipUnread = false }) {
   const a = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-Label', label, '-Day', String(day), '-Person', person, '-MaxChats', '12'];
   if (skipUnread) a.push('-SkipUnread');

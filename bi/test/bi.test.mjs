@@ -176,3 +176,17 @@ test('máy ngủ dậy thì chờ cửa sổ nối lại, không tự thoát nga
   assert.equal(idle, 1);
   await s.stop();
 });
+
+test('danh sách trống: phân biệt không có tin với đọc hụt', async () => {
+  const seen = { ok: true, chats: [], warnings: [], scan: { rows: 5, in_range: 0, list_end: true } };
+  let r = seen;
+  const { s, calls, ask } = await up({ read: async () => r });
+  const say = async () => (await ask('hôm nay bạn bè có nhắn gì không')).events.at(-1).message;
+  assert.match((await say()).text, /không thấy tin nhắn nào/);
+  for (const bad of [{ ...seen, scan: undefined }, { ...seen, scan: { rows: 0, in_range: 0, list_end: true } }, { ...seen, warnings: ['x'] }]) {
+    r = bad;
+    assert.equal((await say()).error, 'EMPTY_READ');
+  }
+  assert.equal(calls.brain.length, 0);
+  await s.stop();
+});
