@@ -1,4 +1,4 @@
-// Mở cửa sổ riêng của trợ lý Bi: node bi/app.mjs [--no-window]
+// Mở cửa sổ riêng của trợ lý Bi: node bi/app.mjs [--no-window] [--data <thư mục>]
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { dirname, join } from 'node:path';
@@ -9,7 +9,8 @@ import { createBrain } from './brain.mjs';
 import { createBiServer } from './server.mjs';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const dir = join(root, 'data', 'bi');
+const dataArg = process.argv.indexOf('--data');
+const dir = dataArg > 0 && process.argv[dataArg + 1] ? process.argv[dataArg + 1] : join(root, 'data', 'bi');
 const instanceFile = join(dir, 'instance.json');
 // Token nằm sau dấu # nên không được gửi lên máy chủ hay ghi vào log.
 const urlOf = ({ port, token }) => `http://127.0.0.1:${port}/#${token}`;
