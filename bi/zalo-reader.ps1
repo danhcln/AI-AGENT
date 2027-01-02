@@ -18,6 +18,8 @@ $BudgetSec = 110            # zalo.mjs dừng ở 150 giây; phải còn thời 
 $ReadySec = 25              # hạn chờ Zalo tải xong, tính từ lúc bộ đọc chạy
 $SettleSec = 3              # màn hình đăng nhập hay mục khác phải đứng yên ngần này giây mới tin
 $FreshSec = 90              # Zalo mở chưa quá ngần này giây thì coi là còn đang tải
+$BareNodes = 30             # cây giao diện ít hơn ngần này phần tử là chỉ có khung cửa sổ (đo được 12), chưa có nội dung
+$WakeSec = 10               # hạn chờ nội dung hiện ra sau khi đánh thức Zalo
 $MaxMessages = 120
 # Mở chat làm Zalo bật khỏi thu nhỏ và nhảy lên trước. Người dùng không muốn Zalo hiện lên lúc nào, nên chỉ mở khi cửa sổ Zalo
 # đang trong suốt, xem "Che Zalo". $false: chỉ đọc dòng xem trước.
@@ -122,7 +124,7 @@ public static class BiWin {
           if (!IsZalo(h)) return true;
           var s = new StringBuilder(64); GetWindowText(h, s, 64); var t = s.ToString(); if (t != "Zalo" && !t.StartsWith("Zalo - ")) return true;
           if (!Veiled(h)) Veil(h);
-          if (!own && IsWindowVisible(h) && !IsIconic(h)) ShowWindow(h, 7);
+          if (!own && !waking && IsWindowVisible(h) && !IsIconic(h)) ShowWindow(h, 7);
           return true;
         }, IntPtr.Zero);
         System.Threading.Thread.Sleep(2);
@@ -131,6 +133,29 @@ public static class BiWin {
     th.IsBackground = true; th.Priority = System.Threading.ThreadPriority.AboveNormal; th.Start();
   }
   public static void StopCloak() { cloaking = false; }
+  // ---- Đánh thức Zalo: khôi phục cửa sổ (không kích hoạt) trong lúc trong suốt và nằm dưới cùng, rồi thu nhỏ lại.
+  // SW_SHOWNOACTIVATE làm mất dấu "đang phóng to" của cửa sổ thu nhỏ, nên lúc thu nhỏ phải đặt lại đúng vị trí đã lưu.
+  [DllImport("user32.dll")] static extern bool SetWindowPlacement(IntPtr h, ref WP p);
+  static volatile bool waking; static WP slept;
+  public static bool Wake(IntPtr h) {
+    lock (veilLock) {
+      if (own || Taken || !Veiled(h)) return false;
+      if (!IsIconic(h)) { ShowWindow(h, 7); for (int i = 0; i < 50 && !IsIconic(h); i++) System.Threading.Thread.Sleep(20); }
+      slept = new WP(); slept.len = 44; if (!IsIconic(h) || !GetWindowPlacement(h, ref slept)) return false;
+      waking = true; MarkClick(); ShowWindow(h, 4); SetLayeredWindowAttributes(h, 0, 0, 2); Sink(); return true;
+    }
+  }
+  public static bool Doze(IntPtr h) {
+    lock (veilLock) {
+      if (!waking) return true;
+      try {
+        if (own || Taken) return true;   // người dùng vừa tự mở Zalo: cửa sổ là của họ
+        slept.show = 7; SetWindowPlacement(h, ref slept);
+        for (int i = 0; i < 50 && !IsIconic(h); i++) System.Threading.Thread.Sleep(20);
+        return IsIconic(h);
+      } finally { waking = false; }
+    }
+  }
   // Zalo có thể đưa một cửa sổ con ẩn lên trước: quy về cửa sổ gốc, và mọi cửa sổ thuộc tiến trình Zalo đều là Zalo.
   static IntPtr Root(IntPtr h) { var r = h == IntPtr.Zero ? h : GetAncestor(h, 2); return r == IntPtr.Zero ? h : r; }
   public static IntPtr Front() { return Root(GetForegroundWindow()); }
@@ -464,9 +489,27 @@ function Wait-Window {
     Start-Sleep -Milliseconds 300
   }
 }
+# Zalo chạy cùng Windows ở dạng thu nhỏ và chưa từng hiện thì Chromium coi trang là đang ẩn và không dựng nội dung: cây giao diện
+# chỉ có khung cửa sổ, hỏi bao nhiêu lần cũng vậy (truy vấn cửa sổ con, WM_GETOBJECT, trình nghe UIA đều không đổi được).
+# Phải cho cửa sổ hiện một lần: hiện trong lúc trong suốt, chờ có nội dung, rồi thu nhỏ lại. Có nội dung rồi thì thu nhỏ vẫn đọc được.
+function Invoke-Wake([int]$before) {
+  if (!(Wait-Idle 5000)) { Stop-With 'USER_BUSY' 'Người dùng đang thao tác nên chưa đánh thức Zalo.' }   # như mở chat: Zalo có thể giành phía trước
+  Enter-Veil
+  $w = [Diagnostics.Stopwatch]::StartNew(); $n = $before
+  if (![BiWin]::Wake($script:hwnd)) { Stop-With 'ZALO_ASLEEP' "Không đánh thức được Zalo ($before phần tử)." }
+  try {
+    $n = Wait-Until {
+      try { $s = Get-Snap } catch { return }
+      if ($s.Count -ge $BareNodes -and (Get-Stage $s) -ne 'loading') { $s.Count }
+    } ($WakeSec * 1000)
+  } finally { $down = [BiWin]::Doze($script:hwnd) }
+  if (!$down) { Stop-With 'ZALO_ASLEEP' 'Đánh thức Zalo xong mà không thu nhỏ lại được.' }
+  $script:root = $null
+  $script:woke = [ordered]@{ before = $before; after = [int]$n; ms = $w.ElapsedMilliseconds }
+}
 # Chờ tới khi hai lần chụp liền nhau đều sẵn sàng. Cửa sổ có thể bị thay lúc Zalo khởi động nên tìm lại mỗi vòng.
 function Wait-Ready($procs) {
-  $prev = ''; $since = $clock.Elapsed.TotalSeconds; $nodes = 0; $closed = $false; $fault = ''
+  $prev = ''; $since = $clock.Elapsed.TotalSeconds; $nodes = 0; $closed = $false; $fault = ''; $age = Get-ZaloAge $procs
   while ($true) {
     $stage = 'loading'
     try {
@@ -483,15 +526,22 @@ function Wait-Ready($procs) {
       $closed = $true; $since = $now; $b = Get-SearchClose $s
       if ($b) { $script:touched = $true; Invoke-Safe $b 'search'; $since = $clock.Elapsed.TotalSeconds }
     }
+    # Chỉ có khung cửa sổ: đánh thức, một lần duy nhất. Zalo vừa mở thì cho nó thêm thời gian tự tải.
+    elseif ($stage -eq 'loading' -and $nodes -gt 0 -and $nodes -lt $BareNodes -and !$fault -and !$script:woke -and $now - $since -ge $(if ($age -gt $FreshSec) { $SettleSec } else { $SettleSec + 5 })) {
+      Invoke-Wake $nodes; $since = $clock.Elapsed.TotalSeconds; $script:extraSec = $since - $now; $now = $since; $prev = ''
+    }
     # Màn hình đăng nhập và mục khác có thể chỉ thoáng qua lúc khởi động: phải đứng yên $SettleSec giây.
     if ($now - $since -ge $SettleSec) {
       if ($stage -eq 'locked') { Stop-With 'ZALO_LOCKED' 'Zalo đang khóa hoặc chưa đăng nhập.' }
       if ($stage -eq 'other') { Stop-With 'NOT_IN_CHATS' 'Zalo đang ở mục khác của thanh bên, không phải Tin nhắn.' }
       if ($stage -eq 'search') { Stop-With 'NOT_IN_CHATS' 'Ô tìm kiếm của Zalo đang mở và không đóng được.' }
     }
-    if ($now -gt $ReadySec) {
-      $age = Get-ZaloAge $procs; $what = "chặng $stage, $nodes phần tử, Zalo chạy được $([int][Math]::Min($age, 999999)) giây$fault"
+    if ($now -gt $ReadySec + $script:extraSec) {
+      $what = "chặng $stage, $nodes phần tử, Zalo chạy được $([int][Math]::Min($age, 999999)) giây$fault"
       if ($stage -eq 'no_list' -and $age -gt $FreshSec) { Stop-With 'UNKNOWN_LAYOUT' "Ở mục Tin nhắn mà không thấy danh sách trò chuyện, nút Phân loại hoặc tab ($what)." }
+      if ($script:woke) { $what += ", đã đánh thức $($script:woke.before) -> $($script:woke.after) phần tử" }
+      if ($nodes -lt $BareNodes -and ($script:woke -or $age -gt $FreshSec)) { Stop-With 'ZALO_ASLEEP' "Zalo không dựng nội dung cửa sổ ($what)." }
+      if ($age -gt $FreshSec) { Stop-With 'UNKNOWN_LAYOUT' "Zalo chạy đã lâu mà không nhận ra màn hình ($what)." }
       Stop-With 'ZALO_LOADING' "Zalo chưa tải xong ($what)."
     }
     Start-Sleep -Milliseconds 250
@@ -674,7 +724,7 @@ function Read-Chats([datetime]$from, [datetime]$to) {
 
 if ($Restore) { Invoke-Restore; exit 0 }
 $script:watcher = $null; $script:watchReady = $null; $mutex = $null; $script:launched = $false
-$script:hwnd = [IntPtr]::Zero; $script:busy = $false; $script:listState = 'rows'
+$script:hwnd = [IntPtr]::Zero; $script:busy = $false; $script:woke = $null; $script:extraSec = 0; $script:listState = 'rows'
 $scan = [ordered]@{ rows = 0; in_range = 0; list_end = $false; empty_label = $false }
 $wasMin = $false; $origLabel = ''; $origTab = ''; $origKey = $null; $touched = $false; $result = $null
 try {
@@ -714,6 +764,7 @@ try {
   } elseif ($script:listState -eq 'unknown') { Add-Warning 'Danh sách trong Zalo chưa hiện xong nên Bi chưa đọc được.' }
   else { Reset-ListTop; $chats = Read-Chats $from $to }
   $result = [ordered]@{ ok = $true; label = $Label; day = $Day; read_at = $now.ToString('yyyy-MM-ddTHH:mm:sszzz', [Globalization.CultureInfo]::InvariantCulture); warnings = $null; scan = $scan; chats = $chats.ToArray() }
+  if ($script:woke) { $scan.woke = $script:woke }
 } catch {
   $code = $_.Exception.Data['code']; $msg = $_.Exception.Message
   if (!$code) { $code = 'INTERNAL'; $msg = "$($_.Exception.GetType().Name) ở dòng $($_.InvocationInfo.ScriptLineNumber)" }

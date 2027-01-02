@@ -6,6 +6,7 @@ const READER_ERRORS = {
   ZALO_NOT_RUNNING: 'Zalo chưa chạy và Bi không tự bật được. Bạn mở Zalo rồi hỏi lại nhé.',
   ZALO_LOCKED: 'Zalo đang bị khóa hoặc chưa đăng nhập. Bạn mở khóa rồi hỏi lại Bi nhé.',
   ZALO_LOADING: 'Zalo đang mở nhưng chưa tải xong. Bạn chờ khoảng nửa phút rồi hỏi lại Bi nhé.',
+  ZALO_ASLEEP: 'Zalo đang chạy nhưng chưa hiện nội dung từ lúc bật máy, và Bi không tự đánh thức được. Bạn mở cửa sổ Zalo lên một lần rồi hỏi lại Bi nhé.',
   ZALO_HIDDEN: 'Zalo đang chạy ẩn và Bi không tự mở lại được. Bạn mở Zalo lên (thu nhỏ cũng được) rồi hỏi lại nhé.',
   ZALO_OPEN: 'Zalo đang mở phía sau. Nếu Bi lọc lúc này thì Zalo sẽ nhảy lên màn hình nên Bi đã dừng. Bạn thu nhỏ Zalo xuống thanh tác vụ rồi hỏi lại nhé.',
   NOT_IN_CHATS: 'Zalo đang ở mục khác hoặc ô tìm kiếm còn mở. Bạn bấm vào mục Tin nhắn trong Zalo rồi hỏi lại Bi nhé.',

@@ -52,10 +52,11 @@ function logged(read) {
   const file = join(dir, 'reader.log');
   return async (q) => {
     const r = await read(q);
-    if (!r.ok) {
+    const woke = r.ok && r.scan?.woke;
+    if (!r.ok || woke) {
       try {
         if (existsSync(file) && statSync(file).size > 200_000) rmSync(file);
-        appendFileSync(file, `${new Date().toISOString()} ${r.error} ${(r.detail ?? '').replace(/\s+/g, ' ')}\n`);
+        appendFileSync(file, `${new Date().toISOString()} ${woke ? `OK đã đánh thức Zalo, ${woke.before} -> ${woke.after} phần tử trong ${woke.ms} ms` : `${r.error} ${(r.detail ?? '').replace(/\s+/g, ' ')}`}\n`);
       } catch { /* không ghi được log thì thôi */ }
     }
     return r;

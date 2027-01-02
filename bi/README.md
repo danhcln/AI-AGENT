@@ -30,7 +30,7 @@ Stdout là đúng một đối tượng JSON UTF-8 (không BOM), mã thoát 0 c�
 
 - `scan`: số hàng đã thấy, số hàng có nhãn giờ trong khoảng, đã xem tới hết phần cần xem chưa, nhãn có đang chưa gắn cho chat nào không (`empty_label`). `chats` rỗng mà `scan` không xác nhận thì Bi báo đọc hụt, không nói là không có tin.
 - `from`: `me` hoặc tên người gửi. `kind`: `text|image|sticker|file|link|call|other`. `time` có thể `null`.
-- Lỗi: `{"ok":false,"error":"<mã>","message":"..."}` với mã `ZALO_NOT_RUNNING|ZALO_HIDDEN|ZALO_OPEN|ZALO_LOADING|ZALO_LOCKED|NOT_IN_CHATS|LABEL_NOT_FOUND|USER_BUSY|UNKNOWN_LAYOUT|INTERNAL`. `message` chỉ mô tả kỹ thuật, không chứa tên người hay nội dung.
+- Lỗi: `{"ok":false,"error":"<mã>","message":"..."}` với mã `ZALO_NOT_RUNNING|ZALO_HIDDEN|ZALO_OPEN|ZALO_LOADING|ZALO_ASLEEP|ZALO_LOCKED|NOT_IN_CHATS|LABEL_NOT_FOUND|USER_BUSY|UNKNOWN_LAYOUT|INTERNAL`. `message` chỉ mô tả kỹ thuật, không chứa tên người hay nội dung.
 - Zalo vừa mở thì bộ đọc chờ tối đa 25 giây (`ZALO_LOADING` nếu quá hạn). Bộ đọc tự bật Zalo khi Zalo chưa chạy hoặc ẩn ở khay (chờ tối đa 60 giây); không bật được mới trả `ZALO_NOT_RUNNING` hay `ZALO_HIDDEN`. `NOT_IN_CHATS`: đang ở mục khác nên không có danh sách chat, hoặc ô tìm kiếm không đóng được. Ô tìm kiếm đang mở thì bộ đọc bấm nút Đóng của nó (mất chữ đang tìm).
 
 Quy tắc: chỉ đọc. Không gõ vào ô chat, không gửi, không thả cảm xúc, không gọi, không đổi nhãn, không bấm link. Xong thì bỏ lọc, trả cửa sổ trước đó, và để Zalo thu nhỏ.
@@ -39,6 +39,7 @@ Chạy nền: bộ đọc chỉ mở chat khi máy đã rảnh 5 giây (không p
 
 Không hiện Zalo: mở chat làm Zalo bật khỏi thu nhỏ và nhảy lên trước. Trước khi mở chat đầu tiên, bộ đọc làm cửa sổ Zalo trong suốt (`SetLayeredWindowAttributes`) và đẩy xuống dưới cùng; cuối lượt thu nhỏ lại rồi mới trả độ trong. Zalo đang mở phía sau thì được thu nhỏ trước khi bấm lọc. Không che được thì chỉ đọc dòng xem trước; đặt `$OpenChats = $false` để tắt hẳn việc mở chat.
 - Trạng thái cần trả nằm trong `%TEMP%\bi-zalo-veil.txt` (chỉ có số). Bộ đọc bị dừng ngang thì tiến trình canh của nó trả cửa sổ rồi tự thoát, vì vậy không được dừng cả cây tiến trình của bộ đọc. Nếu cả hai cùng bị dừng thì lượt đọc sau trả. Trả bằng tay: `powershell -ExecutionPolicy Bypass -File bi/zalo-reader.ps1 -Restore`.
+- Zalo chạy cùng Windows ở dạng thu nhỏ và chưa từng hiện thì cây giao diện chỉ có khung cửa sổ (12 phần tử), chờ bao lâu cũng vậy. Bộ đọc tự đánh thức: khôi phục cửa sổ không kích hoạt trong lúc trong suốt và nằm dưới cùng, chờ có nội dung, rồi thu nhỏ lại. `scan.woke` ghi số phần tử trước, sau và số mili giây. Không đánh thức được thì trả `ZALO_ASLEEP`; `ZALO_LOADING` chỉ dùng khi Zalo mới mở chưa quá 90 giây.
 - Người dùng tự mở Zalo giữa lượt thì cửa sổ hiện lại ngay và Bi thôi mở chat.
 
 Model mặc định là `haiku` (đỡ tốn hạn mức nhất); đổi bằng biến môi trường `BI_MODEL`.
