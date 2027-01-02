@@ -17,6 +17,7 @@ Dự án: công ty AI Solutions gồm các nhân sự AI chạy bằng Claude Co
 | `backend/` | Backend |
 | `office/` | 3D Dev |
 | `integration/`, `.claude/settings.json` | Integration |
+| `bi/` | Trợ lý Bi (cửa sổ riêng, đọc Zalo) |
 | `tests/` | QA & Security (phase P3 được sửa toàn repo, lần lượt từng PR) |
 
 - Chỉ sửa đường dẫn của vai mình. Cần đổi chỗ khác: báo lại trong thread, không tự sửa.

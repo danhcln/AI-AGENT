@@ -8,13 +8,15 @@
   "scripts": {
     "start": "node app.mjs",
     "demo": "node app.mjs --demo",
-    "test": "node scripts/run-tests.mjs contracts backend orchestrator integration office company tests",
+    "test": "node scripts/run-tests.mjs contracts backend orchestrator integration office company tests bi",
     "test:contracts": "node scripts/run-tests.mjs contracts",
     "test:backend": "node scripts/run-tests.mjs backend",
     "test:orchestrator": "node scripts/run-tests.mjs orchestrator",
     "test:integration": "node scripts/run-tests.mjs integration",
     "test:office": "node scripts/run-tests.mjs office",
     "test:company": "node scripts/run-tests.mjs company",
+    "test:bi": "node scripts/run-tests.mjs bi",
+    "bi": "node bi/app.mjs",
     "test:e2e": "node scripts/run-tests.mjs tests"
   },
   "license": "UNLICENSED"

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bi</title>
+<link rel="icon" href="/bi.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<aside aria-label="Câu hỏi cũ">
+  <div class="me">
+    <img src="/bi.svg" alt="" width="52" height="52" id="face">
+    <div><h1>Bi</h1><p id="state" role="status">Sẵn sàng</p></div>
+  </div>
+  <label class="find"><span class="sr">Tìm câu hỏi cũ</span><input id="find" type="search" placeholder="Tìm câu hỏi cũ" autocomplete="off"></label>
+  <nav id="past"></nav>
+</aside>
+<main>
+  <button id="theme" type="button"><svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.500 10.500z"/></svg><svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M5.300 18.700l1.400-1.400M17.300 6.700l1.400-1.400"/></svg></button>
+  <section id="log" aria-live="polite" tabindex="-1"></section>
+  <footer>
+    <div id="mode" role="group" aria-label="Bi làm gì khi bấm nhãn"><button type="button" data-mode="summary" aria-pressed="true">Tóm tắt</button><button type="button" data-mode="todo" aria-pressed="false">Nhắc việc</button></div>
+    <div id="quick" aria-label="Hỏi nhanh theo nhãn"></div>
+    <form id="form">
+      <textarea id="q" rows="1" maxlength="4000" placeholder="Hôm nay ai nhắn gì?" aria-label="Câu hỏi cho Bi"></textarea>
+      <button id="send" type="submit">Hỏi Bi</button>
+    </form>
+    <p class="note">Bi chỉ đọc Zalo, không trả lời ai. Khi Bi mở chat chưa đọc, người gửi có thể thấy "Đã xem".</p>
+  </footer>
+</main>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
